@@ -14,9 +14,12 @@ whoever asked**.
 | `video`     | MP4    | Cosmos 3 Nano (MLX), plus optional speech (Qwen3-TTS VoiceDesign) with lip sync (LatentSync 1.6) and ambient sound (Stable Audio Open) |
 | `voice`     | WAV    | Qwen3-TTS VoiceDesign |
 
-Exposed as an HTTP API (`make serve`) and an MCP server (`make mcp`, also wired
-in `.github/mcp.json`). See [docs/agent-api.md](docs/agent-api.md) for the
-contract, examples and limitations.
+Exposed as an HTTP API (`make serve`, with a jobs API for long videos) and an
+MCP server (`make mcp`, also wired in `.github/mcp.json`). `make integrate`
+installs the agent skills from `.agents/skills/` (`story-engine-character`,
+`-scene`, `-video`, `-voice`) and registers the MCP server in Copilot CLI,
+Codex and Claude Code. See [docs/agent-api.md](docs/agent-api.md) for the
+contract, examples, client setup and limitations.
 
 ## Setup (Apple Silicon)
 
@@ -37,7 +40,8 @@ run as subprocesses from their own virtualenvs.
 ## Layout
 
 - `api/media.py`: request validation and orchestration for the four operations
-- `api/server.py`, `api/mcp_server.py`: HTTP and MCP surfaces
+- `api/server.py`, `api/mcp_server.py`, `api/jobs.py`: HTTP and MCP surfaces over a shared job queue
+- `.agents/skills/`: skills for Copilot, Codex, Claude Code, opencode
 - `generators/`: model backends (`image`, `video`, `audio`, `lipsync`, `av`)
 - `models.py`: registry of the models in use (also read by `scripts/install.py` and `dev/models-ui`)
 - `scripts/`: installers, isolated-env setup and the Cosmos/LatentSync runners

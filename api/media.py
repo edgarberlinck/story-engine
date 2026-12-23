@@ -12,6 +12,7 @@ import binascii
 import io
 import os
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,6 +27,20 @@ SHEET_LAYOUT = (
 
 class InvalidRequest(ValueError):
     pass
+
+
+_progress = threading.local()
+
+
+def set_stage_callback(callback) -> None:
+    """Report progress of operations on this thread to ``callback(stage)``."""
+    _progress.callback = callback
+
+
+def _stage(text: str) -> None:
+    callback = getattr(_progress, "callback", None)
+    if callback:
+        callback(text)
 
 
 @dataclass
@@ -158,6 +173,7 @@ def generate_character(payload: dict, allow_paths: bool = False):
             model = optional_text(payload, "model", "flux_klein")
             if model != "flux_klein":
                 raise InvalidRequest("a reference image requires model flux_klein")
+            _stage("rendering image (FLUX.2 Klein)")
             image.image_from_references(
                 f"{subject}: {prompt}. Use image 1 as the reference for the "
                 f"character's identity, face, hair, body and outfit. {SHEET_LAYOUT}",
@@ -167,6 +183,7 @@ def generate_character(payload: dict, allow_paths: bool = False):
             model = optional_text(payload, "model", "flux_dev")
             if model not in CHARACTER_MODELS:
                 raise InvalidRequest(f"model must be one of: {', '.join(CHARACTER_MODELS)}")
+            _stage("rendering character sheet (FLUX.1-dev, a few minutes)")
             image.text_to_image(f"{subject}: {prompt}. {SHEET_LAYOUT}", output, model=model)
         return output.read_bytes(), "image/png"
 
@@ -186,6 +203,7 @@ def generate_scene(payload: dict, allow_paths: bool = False):
         if not inputs.images:
             raise InvalidRequest("a scene needs a reference and/or characters")
         output = workdir / "scene.png"
+        _stage("rendering image (FLUX.2 Klein)")
         image.image_from_references(
             reference_prompt(prompt, inputs), inputs.images, output,
             seed=optional_int(payload, "seed", 42, 0, 2**32 - 1),
@@ -229,6 +247,7 @@ def generate_video(payload: dict, allow_paths: bool = False):
         if inputs.reference:
             frame = inputs.reference
         elif inputs.characters:
+            _stage("composing the start frame (FLUX.2 Klein)")
             frame = image.image_from_references(
                 reference_prompt(prompt, inputs), inputs.images,
                 workdir / "frame.png", seed=seed,
@@ -237,11 +256,13 @@ def generate_video(payload: dict, allow_paths: bool = False):
         else:
             raise InvalidRequest("a video needs a reference and/or characters")
 
+        _stage("animating (Cosmos 3, about 7 min)")
         result = video.animate(frame, prompt, workdir / "video.mp4", seed=seed)
         speech_path = None
         if speech:
             from generators import audio
 
+            _stage("speaking (Qwen3-TTS)")
             speech_path = audio.speak(
                 speech["text"], speech["voice"], workdir / "speech.wav",
                 language=speech["language"],
@@ -249,6 +270,7 @@ def generate_video(payload: dict, allow_paths: bool = False):
             if speech["lip_sync"]:
                 from generators.lipsync import lip_sync
 
+                _stage("lip sync (LatentSync, about 4-5 min per second of speech)")
                 result = lip_sync(result, speech_path, workdir / "synced.mp4", seed=seed)
                 speech_path = None
             else:
@@ -258,6 +280,7 @@ def generate_video(payload: dict, allow_paths: bool = False):
         if sound_prompt:
             from generators import audio
 
+            _stage("ambient sound (Stable Audio Open, about 1.5 min)")
             sound = audio.ambient_sound(
                 sound_prompt, av.duration(result), workdir / "sound.wav"
             )
@@ -273,6 +296,7 @@ def generate_voice(payload: dict, allow_paths: bool = False):
     from generators import audio
 
     with _workdir() as tmp:
+        _stage("speaking (Qwen3-TTS)")
         output = audio.speak(text, voice, Path(tmp) / "voice.wav", language=language)
         return output.read_bytes(), "audio/wav"
 

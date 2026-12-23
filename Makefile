@@ -10,6 +10,7 @@ help:
 	@echo "make setup-latentsync-env  - Isolated LatentSync runtime (lip sync)"
 	@echo "make serve                 - Run the HTTP API on 127.0.0.1:8000"
 	@echo "make mcp                   - Run the MCP server on stdio"
+	@echo "make integrate             - Install skills + register MCP in local agents"
 	@echo "make test                  - Run the tests"
 	@echo "make lint                  - Lint with Flake8"
 	@echo "make check                 - Lint and test"
@@ -46,6 +47,10 @@ serve:
 
 mcp:
 	$(PYTHON) scripts/run_agent_mcp.py
+
+.PHONY: integrate
+integrate:
+	$(PYTHON) scripts/integrate.py
 
 .PHONY: test
 test:

@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import io
 import json
@@ -6,13 +7,15 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from http.server import HTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
 from PIL import Image
 
-from api import media
+from mcp.server.fastmcp.exceptions import ToolError
+
+from api import jobs, mcp_server, media
 from api.server import Handler
 
 
@@ -144,9 +147,17 @@ class OperationTests(unittest.TestCase):
                 media.generate_video({"prompt": "x", "reference": png_base64(), "speech": speech})
 
 
+def slow_voice(release, data=b"wav"):
+    def write(text, voice, output, **kwargs):
+        release.wait(5)
+        output.write_bytes(data)
+        return output
+    return write
+
+
 class HttpTests(unittest.TestCase):
     def setUp(self):
-        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_port}"
 
@@ -161,6 +172,9 @@ class HttpTests(unittest.TestCase):
         )
         return urllib.request.urlopen(request)
 
+    def get(self, path):
+        return urllib.request.urlopen(self.url + path)
+
     def test_returns_media_bytes(self):
         with mock.patch("generators.audio.speak", side_effect=fake_file("voice.wav", b"wav")):
             response = self.post("/voice", {"text": "hi", "prompt": "calm"})
@@ -173,16 +187,67 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 400)
         self.assertIn("base64", json.loads(error.exception.read())["error"])
 
+    def test_job_can_be_polled_while_running_then_fetched(self):
+        release = threading.Event()
+        with mock.patch("generators.audio.speak", side_effect=slow_voice(release)):
+            response = self.post("/jobs/voice", {"text": "hi", "prompt": "calm"})
+            self.assertEqual(response.status, 202)
+            job = json.loads(response.read())
+            self.assertEqual(response.headers["Location"], f"/jobs/{job['job_id']}")
+            status = json.loads(self.get(f"/jobs/{job['job_id']}").read())
+            self.assertIn(status["status"], {"queued", "running"})
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                self.get(f"/jobs/{job['job_id']}/result")
+            self.assertEqual(error.exception.code, 409)
+            release.set()
+            jobs.default_queue().get(job["job_id"]).done.wait(5)
+        self.assertEqual(json.loads(self.get(f"/jobs/{job['job_id']}").read())["status"], "done")
+        result = self.get(f"/jobs/{job['job_id']}/result")
+        self.assertEqual((result.headers["Content-Type"], result.read()), ("audio/wav", b"wav"))
+
+    def test_failed_job_reports_error_and_unknown_job_is_404(self):
+        job = json.loads(self.post("/jobs/scene", {"prompt": "x"}).read())
+        jobs.default_queue().get(job["job_id"]).done.wait(5)
+        status = json.loads(self.get(f"/jobs/{job['job_id']}").read())
+        self.assertEqual(status["status"], "failed")
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            self.get(f"/jobs/{job['job_id']}/result")
+        self.assertEqual(error.exception.code, 400)
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            self.get("/jobs/nope")
+        self.assertEqual(error.exception.code, 404)
+
+
+def run(coroutine):
+    return asyncio.run(coroutine)
+
 
 class McpTests(unittest.TestCase):
     def test_saves_to_output_directory(self):
-        from api import mcp_server
-
         with tempfile.TemporaryDirectory() as tmp, \
              mock.patch("generators.audio.speak", side_effect=fake_file("voice.wav", b"wav")):
-            result = mcp_server.voice("hi", "calm", output_path=tmp)
+            result = run(mcp_server.voice("hi", "calm", output_path=tmp))
+            self.assertEqual(result["status"], "done")
             self.assertEqual(Path(result["path"]).read_bytes(), b"wav")
-            self.assertEqual(Path(result["path"]).name, "voice.wav")
+            self.assertTrue(Path(result["path"]).name.startswith("voice-"))
+
+    def test_slow_job_returns_id_then_job_tool_returns_result(self):
+        release = threading.Event()
+        with mock.patch("generators.audio.speak", side_effect=slow_voice(release)):
+            pending = run(mcp_server.voice("hi", "calm", wait_seconds=0))
+            self.assertIn(pending["status"], {"queued", "running"})
+            self.assertIn("job(", pending["next"])
+            release.set()
+            result = run(mcp_server.job(pending["job_id"], wait_seconds=5))
+        self.assertEqual(base64.b64decode(result["data_base64"]), b"wav")
+
+    def test_errors_and_relative_output_paths_are_tool_errors(self):
+        with self.assertRaisesRegex(ToolError, "absolute"):
+            run(mcp_server.voice("hi", "calm", output_path="out.wav"))
+        with self.assertRaisesRegex(ToolError, "reference and/or characters"):
+            run(mcp_server.scene("x"))
+        with self.assertRaisesRegex(ToolError, "Unknown"):
+            run(mcp_server.job("nope", wait_seconds=0))
 
 
 if __name__ == "__main__":
