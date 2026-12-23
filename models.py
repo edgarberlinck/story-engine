@@ -50,7 +50,7 @@ SOUND_EFFECT_MODELS = {
 
 # Music, sound effects and non-verbal audio, being evaluated (MIT).
 MUSIC_MODELS = {
-    "bark_small": "suno/bark-small",
+    "bark": "suno/bark",
 }
 
 MODEL_REGISTRIES = {
@@ -163,13 +163,14 @@ MODEL_METADATA = {
         "description": "44.1 kHz ambient sound and effects, up to 47 seconds (gated: accept the license)",
         "repo_id": "stabilityai/stable-audio-open-1.0",
     },
-    "bark_small": {
-        "name": "Suno Bark Small",
+    "bark": {
+        "name": "Suno Bark",
         "type": "music",
-        "size": "1.8GB",
-        "description": "Generative audio: music, sound effects, laughter and speech from text, MIT, being evaluated",
-        "repo_id": "suno/bark-small",
-        "revision": "1dbd7a128513b8ae4a4e2130fed57b7ac9da5bcd",
+        "size": "4.6GB",
+        "description": "Larger Bark: music, sound effects, laughter and speech from text, MIT, being evaluated",
+        "repo_id": "suno/bark",
+        "revision": "70a8a7d34168586dc5d028fa9666aceade177992",
+        "include": ["*.json", "pytorch_model.bin", "speaker_embeddings/*"],
     },
 }
 
