@@ -42,7 +42,6 @@ def git_tags() -> list[str]:
     return output.split()
 
 
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
