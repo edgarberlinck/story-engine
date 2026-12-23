@@ -48,6 +48,11 @@ SOUND_EFFECT_MODELS = {
     "stable_audio_open": "stabilityai/stable-audio-open-1.0",
 }
 
+# Music, sound effects and non-verbal audio, being evaluated (MIT).
+MUSIC_MODELS = {
+    "bark_small": "suno/bark-small",
+}
+
 MODEL_REGISTRIES = {
     "diffusion": DIFFUSION_MODELS,
     "image_to_video": IMAGE_TO_VIDEO_MODELS,
@@ -55,6 +60,7 @@ MODEL_REGISTRIES = {
     "text_to_speech": TEXT_TO_SPEECH_MODELS,
     "lip_sync": LIP_SYNC_MODELS,
     "sound_effects": SOUND_EFFECT_MODELS,
+    "music": MUSIC_MODELS,
 }
 
 # Model paths (relative to project root)
@@ -65,6 +71,7 @@ MODEL_PATHS = {
     "text_to_speech": "models/text_to_speech",
     "lip_sync": "models/lip_sync",
     "sound_effects": "models/sound_effects",
+    "music": "models/music",
 }
 
 DEFAULT_MODEL_DTYPES = {
@@ -155,6 +162,14 @@ MODEL_METADATA = {
         "size": "15GB",
         "description": "44.1 kHz ambient sound and effects, up to 47 seconds (gated: accept the license)",
         "repo_id": "stabilityai/stable-audio-open-1.0",
+    },
+    "bark_small": {
+        "name": "Suno Bark Small",
+        "type": "music",
+        "size": "1.8GB",
+        "description": "Generative audio: music, sound effects, laughter and speech from text, MIT, being evaluated",
+        "repo_id": "suno/bark-small",
+        "revision": "1dbd7a128513b8ae4a4e2130fed57b7ac9da5bcd",
     },
 }
 
