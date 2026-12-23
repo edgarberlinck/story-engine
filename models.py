@@ -35,6 +35,8 @@ TEXT_GENERATION_MODELS = {
 IMAGE_TO_VIDEO_MODELS = {
     # License: https://huggingface.co/nvidia/Cosmos3-Nano
     "cosmos3_nano_i2v": "nvidia/Cosmos3-Nano",
+    # Community MLX/Metal port; uses the same licensed Cosmos 3 Nano weights.
+    "cosmos3_nano_mlx_i2v": "nvidia/Cosmos3-Nano",
     # License: https://huggingface.co/MiniMaxAI/MiniMax-H3
     "minimax_h3_q4_i2v": "MiniMaxAI/MiniMax-H3",
 }

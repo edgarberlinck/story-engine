@@ -12,7 +12,9 @@ benchmark never holds two models in memory.
 
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -54,6 +56,15 @@ MODEL_GENERATION_PARAMS = {
         "num_inference_steps": 30,
         "negative_prompt": _NEGATIVE_PROMPT,
     },
+    "cosmos3_nano_mlx_i2v": {
+        "width": 832,
+        "height": 480,
+        "num_frames": 48,
+        "fps": 24,
+        "guidance_scale": 6.0,
+        "num_inference_steps": 30,
+        "negative_prompt": _NEGATIVE_PROMPT,
+    },
     "minimax_h3_q4_i2v": {
         "width": 832,
         "height": 480,
@@ -69,8 +80,11 @@ MODEL_GENERATION_PARAMS = {
 def resolve_video_model_path(model_name: str) -> str:
     """Resolve an i2v model to its local path, falling back to the hub id."""
     hub_id = AVAILABLE_VIDEO_MODELS[model_name]
+    local_model_name = {
+        "cosmos3_nano_mlx_i2v": "cosmos3_nano_i2v",
+    }.get(model_name, model_name)
     local_path = os.path.join(
-        str(project_root), MODEL_PATHS["image_to_video"], model_name
+        str(project_root), MODEL_PATHS["image_to_video"], local_model_name
     )
     if os.path.isdir(local_path) and os.listdir(local_path):
         return local_path
@@ -84,18 +98,26 @@ def resolve_video_model_path(model_name: str) -> str:
 def _load_pipeline(model_name: str, model_path: str, device: str, torch_dtype):
     """Load the diffusers pipeline for the given i2v model.
 
-    Pipeline classes are resolved from each repo's model_index.json
-    (DiffusionPipeline).
+    Pipeline classes are resolved from each repo's model_index.json except
+    Cosmos 3, whose checkpoint names a class removed from current Diffusers.
     Only one model is ever loaded at a time; the caller unloads it.
     New models add an entry to MODEL_GENERATION_PARAMS.
     """
     if model_name not in MODEL_GENERATION_PARAMS:
         raise ValueError(f"Unsupported image-to-video model: {model_name}")
 
-    from diffusers import DiffusionPipeline
-
     kwargs = {"torch_dtype": torch_dtype}
-    pipeline_cls = DiffusionPipeline
+    if model_name == "cosmos3_nano_i2v":
+        from diffusers import Cosmos3OmniPipeline
+
+        # The checkpoint's model_index.json names a class removed from current
+        # Diffusers releases; its components load through the supported class.
+        pipeline_cls = Cosmos3OmniPipeline
+    else:
+        from diffusers import DiffusionPipeline
+
+        pipeline_cls = DiffusionPipeline
+
     if model_name == "minimax_h3_q4_i2v":
         # Q4: quantize weights to 4-bit NF4 while loading (needs bitsandbytes).
         from diffusers import PipelineQuantizationConfig
@@ -183,6 +205,83 @@ def _prepare_image(
     return canvas
 
 
+def _generate_cosmos_mlx_video(
+    image_path: str,
+    prompt: str,
+    output_dir: str,
+    output_basename: str,
+    seed: int,
+    params: dict,
+) -> dict:
+    """Run the isolated Apple MLX Cosmos backend and return its benchmark data."""
+    mlx_python = project_root / ".venv-cosmos-mlx" / "bin" / "python"
+    if not mlx_python.is_file():
+        raise RuntimeError(
+            "The Cosmos MLX environment is missing. Run "
+            "`make setup-cosmos-mlx-env` first."
+        )
+
+    model_path = resolve_video_model_path("cosmos3_nano_mlx_i2v")
+    if not os.path.isdir(model_path):
+        raise FileNotFoundError(
+            "Cosmos MLX requires the local nvidia/Cosmos3-Nano weights. "
+            "Run `make install` to download them."
+        )
+
+    output_path = Path(output_dir) / f"{output_basename}.mp4"
+    metrics_path = Path(output_dir) / f"{output_basename}_benchmark_metrics.json"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix="story-engine-cosmos-mlx-") as tmp:
+        prepared_image = Path(tmp) / "conditioning.png"
+        image = _prepare_image(image_path, params["width"], params["height"])
+        image.save(prepared_image)
+        command = [
+            str(mlx_python),
+            str(project_root / "scripts" / "run_cosmos_mlx.py"),
+            "--model-dir",
+            model_path,
+            "--image",
+            str(prepared_image),
+            "--source-image",
+            str(Path(image_path).resolve()),
+            "--prompt",
+            prompt,
+            "--output",
+            str(output_path),
+            "--metrics",
+            str(metrics_path),
+            "--width",
+            str(params["width"]),
+            "--height",
+            str(params["height"]),
+            "--frames",
+            str(params["num_frames"]),
+            "--fps",
+            str(params["fps"]),
+            "--steps",
+            str(params["num_inference_steps"]),
+            "--guidance",
+            str(params["guidance_scale"]),
+            "--seed",
+            str(seed),
+        ]
+        if params.get("negative_prompt"):
+            command.extend(["--negative-prompt", params["negative_prompt"]])
+        subprocess.run(command, check=True)
+
+    if not output_path.is_file() or not metrics_path.is_file():
+        raise RuntimeError("Cosmos MLX runner did not produce video and metrics.")
+    metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+    print(f"Video saved to: {output_path}")
+    print(f"Metrics saved to: {metrics_path}")
+    return {
+        "video_path": str(output_path),
+        "metrics_path": str(metrics_path),
+        "metrics": metrics,
+    }
+
+
 def generate_video(
     image_path: str,
     prompt: str,
@@ -216,13 +315,29 @@ def generate_video(
     if not os.path.isfile(image_path):
         raise FileNotFoundError(f"Conditioning image not found: {image_path}")
 
-    from diffusers.utils import export_to_video
-
     params = {**MODEL_GENERATION_PARAMS[model_name], **overrides}
     fps = params.pop("fps")
     negative_prompt = params.pop("negative_prompt")
 
     model_path = resolve_video_model_path(model_name)
+    if model_name == "cosmos3_nano_mlx_i2v":
+        print(f"Using image-to-video model: {model_name} ({model_path})")
+        print("Device: Apple Metal via MLX")
+        return _generate_cosmos_mlx_video(
+            image_path=image_path,
+            prompt=prompt,
+            output_dir=output_dir,
+            output_basename=output_basename or f"{Path(image_path).stem}_{model_name}",
+            seed=seed,
+            params={
+                **params,
+                "fps": fps,
+                "negative_prompt": negative_prompt,
+            },
+        )
+
+    from diffusers.utils import export_to_video
+
     device, torch_dtype = get_model_config("image_to_video")
     print(f"Using image-to-video model: {model_name} ({model_path})")
     print(f"Device: {device}, dtype: {torch_dtype}")
@@ -248,8 +363,14 @@ def generate_video(
         start_time = time.time()
         start_memory = get_memory_usage()
 
+        if model_name == "cosmos3_nano_i2v":
+            call_kwargs["fps"] = fps
+
         result = pipe(**call_kwargs)
-        frames = result.frames[0]
+        if model_name == "cosmos3_nano_i2v":
+            frames = result.video
+        else:
+            frames = result.frames[0]
 
         duration_ms = int((time.time() - start_time) * 1000)
         peak_memory_mb = int(get_memory_usage() - start_memory)

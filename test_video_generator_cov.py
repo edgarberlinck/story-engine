@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -41,8 +42,13 @@ class _FakePipe:
         return SimpleNamespace(frames=[["frame1", "frame2"]])
 
 
-# All real i2v models are archived (models.py); tests exercise the pipeline
-# machinery with a fake registry entry.
+class _FakeCosmosPipe(_FakePipe):
+    def __call__(self, **kwargs):
+        self.calls.append(kwargs)
+        return SimpleNamespace(video=["frame1", "frame2"])
+
+
+# Keep generator tests independent of model downloads by using a fake entry.
 _FAKE_MODELS = {"ltx_video_095_i2v": "Lightricks/LTX-Video-0.9.5"}
 _FAKE_PARAMS = {
     "ltx_video_095_i2v": {
@@ -58,6 +64,18 @@ _FAKE_PARAMS = {
 
 
 class VideoGeneratorCoverageTest(unittest.TestCase):
+    def test_load_cosmos_uses_current_diffusers_pipeline(self):
+        pipe = _FakePipe()
+        with patch(
+            "diffusers.Cosmos3OmniPipeline.from_pretrained", return_value=pipe
+        ) as load:
+            self.assertIs(
+                vg._load_pipeline("cosmos3_nano_i2v", "local/model", "cpu", "dtype"),
+                pipe,
+            )
+        load.assert_called_once_with("local/model", torch_dtype="dtype")
+        self.assertEqual(pipe.device, "cpu")
+
     def test_resolve_video_model_path_local_and_hub(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(
             vg, "project_root", tmp
@@ -73,23 +91,82 @@ class VideoGeneratorCoverageTest(unittest.TestCase):
             open(os.path.join(local, "config"), "w").close()
             self.assertEqual(vg.resolve_video_model_path("ltx_video_095_i2v"), local)
 
+    def test_resolve_mlx_model_uses_shared_cosmos_weights(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            vg, "project_root", Path(tmp)
+        ), patch.object(vg, "MODEL_PATHS", {"image_to_video": "models/i2v"}):
+            local = Path(tmp) / "models/i2v/cosmos3_nano_i2v"
+            local.mkdir(parents=True)
+            (local / "model_index.json").write_text("{}")
+            self.assertEqual(
+                vg.resolve_video_model_path("cosmos3_nano_mlx_i2v"),
+                str(local),
+            )
+
+    def test_generate_mlx_video_uses_isolated_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env_python = root / ".venv-cosmos-mlx/bin/python"
+            env_python.parent.mkdir(parents=True)
+            env_python.touch()
+            runner = root / "scripts/run_cosmos_mlx.py"
+            runner.parent.mkdir()
+            runner.touch()
+            model_path = root / "cosmos-model"
+            model_path.mkdir()
+            image_path = root / "scene.jpg"
+            vg.Image.new("RGB", (832, 480), "white").save(image_path)
+
+            expected_metrics = {
+                "model": "cosmos3_nano_mlx_i2v",
+                "width": 832,
+                "height": 480,
+                "num_frames": 48,
+                "fps": 24,
+                "duration_ms": 1000,
+                "peak_memory_mb": 10,
+            }
+
+            def run_runner(command, check):
+                self.assertTrue(check)
+                self.assertEqual(command[0], str(env_python))
+                self.assertIn("--frames", command)
+                self.assertEqual(command[command.index("--frames") + 1], "48")
+                metrics_path = Path(command[command.index("--metrics") + 1])
+                output_path = Path(command[command.index("--output") + 1])
+                metrics_path.write_text(json.dumps(expected_metrics))
+                output_path.write_bytes(b"video")
+
+            with patch.object(vg, "project_root", root), patch.object(
+                vg, "resolve_video_model_path", return_value=str(model_path)
+            ), patch.object(vg.subprocess, "run", side_effect=run_runner) as run:
+                result = vg.generate_video(
+                    str(image_path),
+                    "Two characters walk forward.",
+                    model_name="cosmos3_nano_mlx_i2v",
+                    output_dir=str(root / "out"),
+                    output_basename="benchmark_cosmos_mlx",
+                )
+
+            run.assert_called_once()
+            self.assertEqual(result["metrics"], expected_metrics)
+            self.assertTrue(Path(result["video_path"]).is_file())
+
     def test_load_pipeline_device_branches_and_unsupported(self):
         pipe = _FakePipe()
         with patch(
-            "diffusers.LTXImageToVideoPipeline.from_pretrained", return_value=pipe
+            "diffusers.Cosmos3OmniPipeline.from_pretrained", return_value=pipe
         ) as load:
             self.assertIs(
-                vg._load_pipeline("ltx_video_095_i2v", "local", "mps", "dtype"), pipe
+                vg._load_pipeline("cosmos3_nano_i2v", "local", "mps", "dtype"), pipe
             )
         load.assert_called_once_with("local", torch_dtype="dtype")
         self.assertTrue(pipe.offloaded)
 
         pipe2 = _FakePipe()
-        with patch(
-            "diffusers.LTXImageToVideoPipeline.from_pretrained", return_value=pipe2
-        ):
+        with patch("diffusers.Cosmos3OmniPipeline.from_pretrained", return_value=pipe2):
             self.assertIs(
-                vg._load_pipeline("ltx_video_095_i2v", "local", "cpu", "dtype"), pipe2
+                vg._load_pipeline("cosmos3_nano_i2v", "local", "cpu", "dtype"), pipe2
             )
         self.assertEqual(pipe2.device, "cpu")
         with self.assertRaises(ValueError):
@@ -154,6 +231,37 @@ class VideoGeneratorCoverageTest(unittest.TestCase):
             export.assert_called_once_with(
                 ["frame1", "frame2"], result["video_path"], fps=8
             )
+
+    def test_generate_cosmos_uses_video_output_and_fps(self):
+        pipe = _FakeCosmosPipe()
+        with tempfile.TemporaryDirectory() as tmp:
+            img = os.path.join(tmp, "scene.png")
+            open(img, "w").close()
+            with patch.object(
+                vg, "resolve_video_model_path", return_value="local/model"
+            ), patch.object(
+                vg, "get_model_config", return_value=("cpu", "float16")
+            ), patch.object(
+                vg, "_load_pipeline", return_value=pipe
+            ), patch.object(
+                vg, "_prepare_image", return_value="imageobj"
+            ), patch.object(
+                vg, "get_memory_usage", side_effect=[100, 118]
+            ), patch.object(
+                vg, "cleanup_pipeline"
+            ), patch(
+                "diffusers.utils.export_to_video"
+            ) as export:
+                vg.generate_video(
+                    img,
+                    "motion",
+                    model_name="cosmos3_nano_i2v",
+                    output_dir=os.path.join(tmp, "out"),
+                )
+
+        self.assertEqual(pipe.calls[0]["fps"], 24)
+        export.assert_called_once()
+        self.assertEqual(export.call_args.args[0], ["frame1", "frame2"])
 
     def test_generate_video_uses_model_device_for_generator(self):
         # Regression: the torch.Generator must be created on the model's

@@ -1,0 +1,5 @@
+# Isolated Apple Silicon MLX runtime for Cosmos 3 image-to-video.
+mlx==0.33.0
+cosmos3-mlx @ git+https://github.com/lyonsno/cosmos3-mlx.git@c6342c335d65318bec33279b9ba445ee0589ca68
+imageio==2.37.2
+imageio-ffmpeg==0.6.0

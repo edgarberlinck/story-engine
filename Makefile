@@ -12,6 +12,8 @@ help:
 	@echo "  make models-ui - Interactive TUI to manage model downloads"
 	@echo "  make benchmark-image - Run image generation benchmark suite"
 	@echo "  make benchmark-video - Run image-to-video generation benchmark suite"
+	@echo "  make benchmark-video-cosmos IMAGE=<path> - Run Cosmos benchmark on an image"
+	@echo "  make benchmark-video-cosmos-mlx IMAGE=<path> - Run Cosmos MLX/Metal benchmark on an image"
 	@echo "  make benchmark-face  - Run face recognition benchmark (writes report)"
 	@echo "  make benchmark-face-sdxl - Run face recognition benchmark with SDXL"
 	@echo "  make benchmark_fullbody_recognition - Run full body face recognition benchmark"
@@ -75,6 +77,34 @@ benchmark-video:
 	python generators/benchmark_video_generator.py
 
 	@echo "=== Benchmark Complete ==="
+
+# Cosmos requires a separate dependency profile because its safety checker
+# needs Transformers 5, while qwen-tts in requirements.txt pins Transformers 4.
+.PHONY: setup-cosmos-env benchmark-video-cosmos setup-cosmos-mlx-env benchmark-video-cosmos-mlx
+VIDEO_BENCHMARK_PROMPT ?= Both people walk straight toward the camera for the entire clip, taking several clearly visible forward steps. Their torsos move closer and grow slightly larger in frame, with a gentle walking bob and alternating natural arm swings. Keep both faces, clothes, and hallway unchanged; camera stays fixed. No pointing, talking, waving, or other gestures.
+setup-cosmos-env:
+	@.venv/bin/python scripts/setup_cosmos_env.py
+
+setup-cosmos-mlx-env:
+	@python3.12 scripts/setup_cosmos_mlx_env.py
+
+benchmark-video-cosmos:
+	@test -n "$(VIDEO_BENCHMARK_IMAGE)" || (echo "Set VIDEO_BENCHMARK_IMAGE=/path/to/image" >&2; exit 2)
+	@$(MAKE) setup-cosmos-env
+	.venv-cosmos/bin/python generators/benchmark_video_generator.py \
+		--image "$(VIDEO_BENCHMARK_IMAGE)" \
+		--prompt "$(VIDEO_BENCHMARK_PROMPT)" \
+		$(or $(VIDEO_BENCHMARK_MODELS),cosmos3_nano_i2v)
+
+benchmark-video-cosmos-mlx:
+	@test -n "$(VIDEO_BENCHMARK_IMAGE)" || (echo "Set VIDEO_BENCHMARK_IMAGE=/path/to/image" >&2; exit 2)
+	@$(MAKE) setup-cosmos-env
+	@$(MAKE) setup-cosmos-mlx-env
+	.venv-cosmos/bin/python generators/benchmark_video_generator.py \
+		--image "$(VIDEO_BENCHMARK_IMAGE)" \
+		--prompt "$(VIDEO_BENCHMARK_PROMPT)" \
+		cosmos3_nano_mlx_i2v
+
 # Run the face recognition benchmark suite
 .PHONY: benchmark-face
 benchmark-face:

@@ -111,6 +111,24 @@ class ReferenceGeneratorTest(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertTrue(Path(out[0]).exists())
 
+    def test_generate_writes_to_requested_output_directory(self):
+        ref = self._tmp_ref()
+        fake = _FakePipe()
+        with tempfile.TemporaryDirectory() as output_dir, patch.object(
+            rsg, "load_reference_scene_pipeline", return_value=fake
+        ), patch.object(
+            rsg, "get_model_config", return_value=("cpu", "float16")
+        ), patch.object(
+            rsg, "cleanup_pipeline"
+        ), patch.object(
+            rsg, "resolve_model_path", return_value="m"
+        ):
+            out = rsg.generate_reference_conditioned_scene(
+                "A stage scene.", [ref], output_dir=output_dir
+            )
+            self.assertEqual(out, [os.path.join(output_dir, "reference_conditioned_scene.png")])
+            self.assertTrue(Path(out[0]).is_file())
+
     def test_generate_returns_unique_paths_for_multiple_images(self):
         ref = self._tmp_ref()
         fake = _FakePipe(

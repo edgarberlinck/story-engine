@@ -1,5 +1,7 @@
 # Virtual Environments
 .venv/
+.venv-cosmos/
+.venv-cosmos-mlx/
 venv/
 env/
 ENV/

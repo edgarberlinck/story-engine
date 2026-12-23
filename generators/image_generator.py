@@ -149,6 +149,8 @@ def generate_images(
     width=1024,
     height=1024,
     task_name=None,
+    output_dir="outputs",
+    save_metrics=True,
 ):
     """Generate images using the specified diffusion model.
 
@@ -162,6 +164,8 @@ def generate_images(
         width (int): Image width (default: 1024)
         height (int): Image height (default: 1024)
         task_name (str): Optional benchmark task name used as the filename base
+        output_dir (str): Directory for generated images and metrics.
+        save_metrics (bool): Whether to write benchmark metrics.
 
     Returns:
         list: List of paths to generated image files
@@ -169,7 +173,10 @@ def generate_images(
     print(f"Generating {num_images} image(s) for prompt: '{prompt}'")
 
     # Setup directories
-    setup_model_directories()
+    if output_dir == "outputs":
+        setup_model_directories()
+    else:
+        os.makedirs(output_dir, exist_ok=True)
 
     # Get the actual model path from available models
     if model_name not in DIFFUSION_MODELS:
@@ -269,7 +276,9 @@ def generate_images(
             task_name if task_name else generate_filename_from_prompt(prompt)
         )
         for i, image in enumerate(images.images):
-            output_path = f"outputs/{filename_base}_{model_name}_benchmark.png"
+            output_path = os.path.join(
+                output_dir, f"{filename_base}_{model_name}_benchmark.png"
+            )
             image.save(output_path)
             generated_images.append(output_path)
             print(f"Image {i+1} saved to: {output_path}")
@@ -278,8 +287,14 @@ def generate_images(
         metrics_tracker.record_generation(
             model_name, prompt, seed, steps, cfg, width, height, output_path
         )
-        metrics_filename = metrics_tracker.save_metrics(filename_base, model_name)
-        print(f"Metrics saved to: {metrics_filename}")
+        if save_metrics:
+            if output_dir == "outputs":
+                metrics_filename = metrics_tracker.save_metrics(filename_base, model_name)
+            else:
+                metrics_filename = metrics_tracker.save_metrics(
+                    filename_base, model_name, output_dir=output_dir
+                )
+            print(f"Metrics saved to: {metrics_filename}")
 
     except Exception as e:
         print(f"Error during image generation: {e}")

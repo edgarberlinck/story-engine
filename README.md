@@ -4,6 +4,11 @@
 
 ## Overview
 
+**Agent integration:** run the local HTTP API or MCP server to generate character
+sheets, reference-conditioned scenes, and speech without saving projects or
+characters. See [Agent API and MCP](docs/agent-api.md) for setup and contracts.
+The desktop/CLI workflow described below remains available for compatibility.
+
 **Story Engine** is an ML-driven pipeline for producing **immersive audiobooks** from a
 descriptive markup language. Authors write stories using XML-like tags or bracket shorthand,
 and the pipeline generates per-character isolated audio, background beds, and a mixed final

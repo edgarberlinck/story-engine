@@ -105,6 +105,7 @@ def generate_reference_conditioned_scene(
     height: int = 1024,
     num_images: int = 1,
     task_name: str | None = None,
+    output_dir: str = "outputs",
 ) -> list[str]:
     """Generate a complete scene conditioning on character reference images.
 
@@ -117,6 +118,7 @@ def generate_reference_conditioned_scene(
         width/height: Output dimensions.
         num_images: Number of images to generate.
         task_name: Optional filename base.
+        output_dir: Directory for generated images.
 
     Returns:
         list[str] of generated PNG paths.
@@ -165,12 +167,12 @@ def generate_reference_conditioned_scene(
 
     generated_images: list[str] = []
     filename_base = task_name if task_name else "reference_conditioned_scene"
-    os.makedirs("outputs", exist_ok=True)
+    os.makedirs(output_dir, exist_ok=True)
     for i, image in enumerate(result.images):
         if num_images > 1:
-            output_path = f"outputs/{filename_base}_{i + 1:03d}.png"
+            output_path = os.path.join(output_dir, f"{filename_base}_{i + 1:03d}.png")
         else:
-            output_path = f"outputs/{filename_base}.png"
+            output_path = os.path.join(output_dir, f"{filename_base}.png")
         image.save(output_path)
         generated_images.append(output_path)
         print(f"Image {i + 1} saved to: {output_path}")

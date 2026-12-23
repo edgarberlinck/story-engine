@@ -7,6 +7,7 @@ falling back to SDXL. All diffusion loading is mocked.
 
 import os
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch, MagicMock
 
@@ -75,6 +76,26 @@ class FluxKleinRegistrationTest(unittest.TestCase):
         mock_klein.assert_called_once()
         mock_sdxl.assert_not_called()
         self.assertEqual(len(out), 1)
+
+    def test_custom_output_can_skip_metrics(self):
+        tracker = MagicMock()
+        with tempfile.TemporaryDirectory() as output_dir, patch.object(
+            ig, "resolve_model_path", return_value="local/klein"
+        ), patch.object(
+            ig, "get_model_config", return_value=("cpu", "float16")
+        ), patch.object(
+            ig.Flux2KleinPipeline, "from_pretrained", return_value=_fake_pipe()
+        ), patch.object(
+            ig, "cleanup_pipeline"
+        ), patch.object(
+            ig, "ModelMetrics", return_value=tracker
+        ):
+            out = ig.generate_images(
+                "A character", model_name="flux_klein", task_name="sheet",
+                output_dir=output_dir, save_metrics=False,
+            )
+            self.assertEqual(out, [os.path.join(output_dir, "sheet_flux_klein_benchmark.png")])
+            tracker.save_metrics.assert_not_called()
 
 
 if __name__ == "__main__":

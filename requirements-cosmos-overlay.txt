@@ -1,0 +1,7 @@
+# Install only in .venv-cosmos; do not install into the standard .venv.
+# The main environment keeps Transformers 4 for qwen-tts.
+diffusers==0.43.0
+transformers==5.27.1
+huggingface_hub==2.8.0
+tokenizers==0.23.3
+cosmos-guardrail==0.3.2

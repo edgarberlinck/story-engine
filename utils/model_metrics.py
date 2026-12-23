@@ -44,10 +44,10 @@ class ModelMetrics:
             "output": output_path,
         }
 
-    def save_metrics(self, filename_base, model_name):
+    def save_metrics(self, filename_base, model_name, output_dir="outputs"):
         """Save metrics to a JSON file."""
-        metrics_filename = (
-            f"outputs/{filename_base}_{model_name}_benchmark_metrics.json"
+        metrics_filename = os.path.join(
+            output_dir, f"{filename_base}_{model_name}_benchmark_metrics.json"
         )
         with open(metrics_filename, "w") as f:
             json.dump(self.metrics, f, indent=2)

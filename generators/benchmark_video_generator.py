@@ -16,6 +16,7 @@ Outputs (project BENCHMARK_PROJECT):
   outputs/<project>/scenes/scene_<n>/out/benchmark_<model>.mp4 (+ metrics)
 """
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -30,7 +31,7 @@ from generators.video_generator import (
     AVAILABLE_VIDEO_MODELS,
     generate_video,
 )
-from utils.project_paths import scene_out_dir
+from utils.project_paths import next_scene_number, scene_out_dir
 
 BENCHMARK_PROJECT = "Test_ui"
 
@@ -124,23 +125,38 @@ def generate_benchmark_videos(
     return results
 
 
-def run_walking_benchmark(project: str = BENCHMARK_PROJECT, models=None) -> dict:
+def run_walking_benchmark(
+    project: str = BENCHMARK_PROJECT,
+    models=None,
+    image_path: str | None = None,
+    video_prompt: str = VIDEO_PROMPT,
+) -> dict:
     """Benchmark: a random character walking."""
     print("\n########## Benchmark: Character walking ##########")
-    ensure_character(CHARACTER_NAME, project)
 
-    print(f"\n=== Generating scene: {SCENE_PROMPT[:80]}... ===")
-    # Face verification is non-fatal: the point is to see whether a video
-    # can be generated.
-    scene = create_validated_scene(
-        SCENE_PROMPT,
-        character_names=[CHARACTER_NAME],
-        seed=42,
-        project=project,
-        require_verification=False,
-        **SCENE_SIZE,
-    )
-    return generate_benchmark_videos(scene, VIDEO_PROMPT, project, models)
+    if image_path is not None:
+        image = Path(image_path).expanduser().resolve()
+        if not image.is_file():
+            raise FileNotFoundError(f"Benchmark image not found: {image}")
+        scene = {
+            "scene_number": next_scene_number(project),
+            "image_path": str(image),
+            "prompt": video_prompt,
+        }
+    else:
+        ensure_character(CHARACTER_NAME, project)
+        print(f"\n=== Generating scene: {SCENE_PROMPT[:80]}... ===")
+        # Face verification is non-fatal: the point is to see whether a video
+        # can be generated.
+        scene = create_validated_scene(
+            SCENE_PROMPT,
+            character_names=[CHARACTER_NAME],
+            seed=42,
+            project=project,
+            require_verification=False,
+            **SCENE_SIZE,
+        )
+    return generate_benchmark_videos(scene, video_prompt, project, models)
 
 
 def print_summary(all_results: dict):
@@ -162,7 +178,18 @@ def print_summary(all_results: dict):
 
 def main(argv=None):
     """Run the walking benchmark on the requested (default: all) models."""
-    requested = list(sys.argv[1:] if argv is None else argv) or None
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--image", help="Animate this image instead of generating a scene."
+    )
+    parser.add_argument(
+        "--prompt", default=VIDEO_PROMPT, help="Motion prompt for the video."
+    )
+    parser.add_argument(
+        "models", nargs="*", help="Optional subset of video model names."
+    )
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    requested = args.models or None
     if requested:
         unknown = [m for m in requested if m not in AVAILABLE_VIDEO_MODELS]
         if unknown:
@@ -178,7 +205,11 @@ def main(argv=None):
 
     all_results = {}
     try:
-        all_results["Character walking"] = run_walking_benchmark(models=requested)
+        all_results["Character walking"] = run_walking_benchmark(
+            models=requested,
+            image_path=args.image,
+            video_prompt=args.prompt,
+        )
         print_summary(all_results)
         print("\nBenchmark completed!")
     except Exception as e:
