@@ -11,7 +11,6 @@ Layout of an installation (``$STORY_ENGINE_HOME``, default ``~/.story-engine``):
 """
 
 import argparse
-import hashlib
 import json
 import os
 import platform
@@ -328,21 +327,33 @@ def cmd_log(args) -> None:
         pass
 
 
-def _models_ui() -> list[str]:
+def build_models_ui() -> Path:
+    """Compile the Rust model manager into <code>/bin/models-ui (once per version)."""
     binary = ROOT / "bin" / "models-ui"
     if binary.is_file():
-        return [str(binary)]
-    manifest = ROOT / "dev" / "models-ui" / "Cargo.toml"
-    if manifest.is_file() and shutil.which("cargo"):
-        subprocess.run(
-            ["cargo", "build", "--quiet", "--release", "--manifest-path", str(manifest)], check=True
-        )
-        return [str(ROOT / "dev" / "models-ui" / "target" / "release" / "models-ui")]
-    fail("models-ui binary not found in this installation")
+        return binary
+    cargo = shutil.which("cargo") or next(
+        (str(path) for path in (Path.home() / ".cargo/bin/cargo", Path("/opt/homebrew/bin/cargo"))
+         if path.is_file()),
+        None,
+    )
+    if cargo is None:
+        fail("Rust is required to build the model manager: brew install rust")
+    print("Building the model manager (models-ui)")
+    # A shared target dir makes rebuilds after updates incremental.
+    target = HOME / ".cache" / "models-ui-target" if installed() else ROOT / "dev" / "models-ui" / "target"
+    subprocess.run(
+        [cargo, "build", "--quiet", "--release", "--locked",
+         "--manifest-path", str(ROOT / "dev" / "models-ui" / "Cargo.toml")],
+        env=dict(os.environ, CARGO_TARGET_DIR=str(target)), check=True,
+    )
+    binary.parent.mkdir(exist_ok=True)
+    shutil.copy2(target / "release" / "models-ui", binary)
+    return binary
 
 
 def cmd_models(args) -> None:
-    command = _models_ui() + [str(ROOT), *args.extra]
+    command = [str(build_models_ui()), str(ROOT), *args.extra]
     env = dict(os.environ, STORY_ENGINE_HOME=str(HOME))
     hf = Path(sys.executable).parent / "hf"
     if hf.is_file():
@@ -405,20 +416,22 @@ def _download(url: str, target: Path) -> None:
         shutil.copyfileobj(response, out)
 
 
-def asset_name(release_version: str) -> str:
-    return f"story-engine-{release_version}-macos-arm64.tar.gz"
+def source_url(release_version: str) -> str:
+    return f"https://github.com/{REPO}/archive/refs/tags/v{release_version}.tar.gz"
 
 
 def extract_release(tarball: Path, release_version: str) -> Path:
-    """Unpack a release tarball into app/<version> and return that directory."""
+    """Unpack a source tarball into app/<version>, stamp its version, return it."""
     target = APP_DIR / release_version
     APP_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=APP_DIR) as tmp:
         with tarfile.open(tarball) as archive:
             archive.extractall(tmp, filter="data")
-        unpacked = Path(tmp) / f"story-engine-{release_version}"
+        entries = list(Path(tmp).iterdir())
+        unpacked = entries[0] if len(entries) == 1 else Path(tmp)
         if not (unpacked / "service" / "cli.py").is_file():
-            fail(f"{tarball.name} is not a Story Engine release")
+            fail(f"{tarball.name} is not a Story Engine source archive")
+        (unpacked / "VERSION").write_text(release_version + "\n")
         if target.exists():
             shutil.rmtree(target)
         unpacked.rename(target)
@@ -427,7 +440,8 @@ def extract_release(tarball: Path, release_version: str) -> Path:
 
 def cmd_update(args) -> None:
     current = installed_version() or version()
-    release = _github(f"releases/tags/v{args.version}" if args.version else "releases/latest")
+    wanted = args.version.lstrip("v") if args.version else None
+    release = _github(f"releases/tags/v{wanted}" if wanted else "releases/latest")
     latest = release["tag_name"].lstrip("v")
     newer = parse_version(latest) > parse_version(current)
     if args.check or (not newer and not args.version and not args.force):
@@ -440,21 +454,13 @@ def cmd_update(args) -> None:
     if busy and not args.force:
         fail(f"busy ({busy}). Try again later or use --force.")
 
-    assets = {asset["name"]: asset["browser_download_url"] for asset in release.get("assets", [])}
-    name = asset_name(latest)
-    if name not in assets:
-        fail(f"release {latest} has no {name}")
     print(f"Updating Story Engine {current} -> {latest}")
     with tempfile.TemporaryDirectory() as tmp:
-        tarball = Path(tmp) / name
-        _download(assets[name], tarball)
-        if f"{name}.sha256" in assets:
-            checksum = Path(tmp) / f"{name}.sha256"
-            _download(assets[f"{name}.sha256"], checksum)
-            expected = checksum.read_text().split()[0]
-            actual = hashlib.sha256(tarball.read_bytes()).hexdigest()
-            if actual != expected:
-                fail(f"checksum mismatch for {name}")
+        tarball = Path(tmp) / f"story-engine-{latest}.tar.gz"
+        try:
+            _download(source_url(latest), tarball)
+        except OSError as exc:
+            fail(f"could not download {source_url(latest)}: {exc}")
         target = extract_release(tarball, latest)
     env = dict(os.environ, STORY_ENGINE_HOME=str(HOME))
     result = subprocess.run(
@@ -521,6 +527,7 @@ def cmd_setup(args) -> None:
     environments.setup_all()
     if not args.activate:
         return
+    build_models_ui()
     if not installed():
         fail(f"--activate only works for releases installed under {APP_DIR}")
     busy = _busy()

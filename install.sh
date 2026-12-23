@@ -6,7 +6,10 @@
 # Environment:
 #   STORY_ENGINE_HOME     install location (default ~/.story-engine)
 #   STORY_ENGINE_VERSION  version to install (default: latest release)
-#   STORY_ENGINE_TARBALL  install from a local release tarball instead
+#   STORY_ENGINE_TARBALL  install from a local source tarball (`make package`)
+#
+# Installs from the tagged source: Python environments are created and the
+# Rust model manager is compiled on this machine.
 set -euo pipefail
 
 REPO="edgarberlinck/story-engine"
@@ -28,6 +31,7 @@ command -v ffmpeg >/dev/null || missing+=(ffmpeg)
 command -v git >/dev/null || missing+=(git)
 command -v python3.12 >/dev/null || missing+=(python@3.12)
 command -v python3.10 >/dev/null || missing+=(python@3.10)
+command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ] || missing+=(rust)
 if [ ${#missing[@]} -gt 0 ]; then
   say "Installing ${missing[*]} with Homebrew"
   brew install "${missing[@]}"
@@ -39,7 +43,7 @@ trap 'rm -rf "$tmp"' EXIT
 if [ -n "${STORY_ENGINE_TARBALL:-}" ]; then
   tarball="$STORY_ENGINE_TARBALL"
   [ -f "$tarball" ] || die "no such file: $tarball"
-  version="$(basename "$tarball" | sed -E 's/^story-engine-(.+)-macos-arm64\.tar\.gz$/\1/')"
+  version="${STORY_ENGINE_VERSION:-0.0.0-local}"
 else
   version="${STORY_ENGINE_VERSION:-}"
   if [ -z "$version" ]; then
@@ -48,25 +52,25 @@ else
     [ -n "$version" ] || die "could not find the latest release of $REPO"
   fi
   version="${version#v}"
-  name="story-engine-$version-macos-arm64.tar.gz"
-  url="https://github.com/$REPO/releases/download/v$version"
   say "Downloading Story Engine $version"
-  curl -fL --progress-bar -o "$tmp/$name" "$url/$name"
-  curl -fsSL -o "$tmp/$name.sha256" "$url/$name.sha256"
-  (cd "$tmp" && shasum -a 256 -c "$name.sha256" >/dev/null) || die "checksum mismatch"
-  tarball="$tmp/$name"
+  tarball="$tmp/story-engine-$version.tar.gz"
+  curl -fL --progress-bar -o "$tarball" "https://github.com/$REPO/archive/refs/tags/v$version.tar.gz" \
+    || die "could not download version $version"
 fi
 
 say "Installing Story Engine $version into $HOME_DIR"
 mkdir -p "$HOME_DIR/app"
-tar -xzf "$tarball" -C "$tmp"
-[ -f "$tmp/story-engine-$version/service/cli.py" ] || die "unexpected archive layout"
+mkdir -p "$tmp/src"
+tar -xzf "$tarball" -C "$tmp/src"
+src="$(find "$tmp/src" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+[ -f "$src/service/cli.py" ] || die "not a Story Engine source archive: $tarball"
+echo "$version" > "$src/VERSION"
 rm -rf "$HOME_DIR/app/$version"
-mv "$tmp/story-engine-$version" "$HOME_DIR/app/$version"
+mv "$src" "$HOME_DIR/app/$version"
 
 [ -x "$HOME_DIR/.venv/bin/python" ] || python3.12 -m venv "$HOME_DIR/.venv"
 
-say "Setting up Python environments (first install takes a few minutes)"
+say "Setting up Python environments and building the model manager (first install takes a few minutes)"
 export STORY_ENGINE_HOME="$HOME_DIR"
 "$HOME_DIR/.venv/bin/python" "$HOME_DIR/app/$version/service/cli.py" setup --activate
 
