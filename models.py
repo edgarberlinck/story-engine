@@ -1,8 +1,10 @@
 """Model registry for Story Engine.
 
-Only models used by the agent API/MCP live here. ``scripts/install.py`` and the
-``dev/models-ui`` TUI read this file; keep the ``MODEL_METADATA`` entry layout
-(name, type, size, description, repo_id) because the TUI parses it textually.
+Only models used by the agent API/MCP (or being evaluated for it) live here.
+``scripts/install.py`` and the ``dev/models-ui`` TUI read this file; keep the
+``MODEL_METADATA`` entry layout (name, type, size, description, repo_id, then
+optional revision/include/license_url) because the TUI parses it textually.
+``revision`` pins a commit; ``include`` limits the download to matching files.
 """
 
 import torch
@@ -21,8 +23,18 @@ IMAGE_TO_VIDEO_MODELS = {
     "cosmos3_nano": "nvidia/Cosmos3-Nano",
 }
 
+# Text(+image)-to-video with native synchronized audio (dialogue, foley,
+# music), run on Apple Metal through the minimax-h3-mac MLX runtime: the FL2VA
+# release supplies the VAEs and text encoder, plus an INT8 DiT and Turbo adapter.
+TEXT_TO_VIDEO_MODELS = {
+    "minimax_h3": "MiniMaxAI/MiniMax-H3",
+    "minimax_h3_int8": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+    "minimax_h3_turbo": "water1234/MiniMax-H3-Turbo-v4-step600-EMA-MLX",
+}
+
 # Speech from a natural-language voice description.
 TEXT_TO_SPEECH_MODELS = {
+    "fish_drama3": "mlx-community/fish-audio-drama-3-4bit",
     "qwen3_tts_voicedesign": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
 }
 
@@ -39,6 +51,7 @@ SOUND_EFFECT_MODELS = {
 MODEL_REGISTRIES = {
     "diffusion": DIFFUSION_MODELS,
     "image_to_video": IMAGE_TO_VIDEO_MODELS,
+    "text_to_video": TEXT_TO_VIDEO_MODELS,
     "text_to_speech": TEXT_TO_SPEECH_MODELS,
     "lip_sync": LIP_SYNC_MODELS,
     "sound_effects": SOUND_EFFECT_MODELS,
@@ -48,6 +61,7 @@ MODEL_REGISTRIES = {
 MODEL_PATHS = {
     "diffusion": "models/diffusion",
     "image_to_video": "models/image_to_video",
+    "text_to_video": "models/text_to_video",
     "text_to_speech": "models/text_to_speech",
     "lip_sync": "models/lip_sync",
     "sound_effects": "models/sound_effects",
@@ -80,6 +94,46 @@ MODEL_METADATA = {
         "description": "Image-to-video, run on Apple Metal via the cosmos3-mlx port",
         "repo_id": "nvidia/Cosmos3-Nano",
         "license_url": "https://huggingface.co/nvidia/Cosmos3-Nano",
+    },
+    "minimax_h3": {
+        "name": "MiniMax-H3 (FL2VA assets)",
+        "type": "text_to_video",
+        "size": "78GB",
+        "description": "H3 text encoder and video/audio VAEs; the 33B DiT comes from minimax_h3_int8",
+        "repo_id": "MiniMaxAI/MiniMax-H3",
+        "include": [
+            "FL2VA/model_index.json",
+            "FL2VA/tokenizer/**",
+            "FL2VA/processor/**",
+            "FL2VA/text_encoder/**",
+            "FL2VA/video_vae/**",
+            "FL2VA/audio_vae/**",
+        ],
+    },
+    "minimax_h3_int8": {
+        "name": "MiniMax-H3 DiT INT8 (MLX)",
+        "type": "text_to_video",
+        "size": "38GB",
+        "description": "Calibrated INT8 MLX transformer for the minimax-h3-mac runtime",
+        "repo_id": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
+        "revision": "70505b09c80e298e684d798d8e0f946937dcfad4",
+    },
+    "minimax_h3_turbo": {
+        "name": "MiniMax-H3 Turbo adapter (MLX)",
+        "type": "text_to_video",
+        "size": "1.6GB",
+        "description": "Few-step Turbo LoRA (8 denoiser steps) for the minimax-h3-mac runtime",
+        "repo_id": "water1234/MiniMax-H3-Turbo-v4-step600-EMA-MLX",
+        "revision": "9771f9c606a50671bb94ee57191461602f02d1fc",
+    },
+    "fish_drama3": {
+        "name": "Fish Audio Drama 3 (MLX 4-bit)",
+        "type": "text_to_speech",
+        "size": "24GB",
+        "description": "Expressive multi-speaker speech with voice cloning and [cues], run via mlx-audio",
+        "repo_id": "mlx-community/fish-audio-drama-3-4bit",
+        "revision": "2b0c8028998533972e77359cce56b8bf1c5d6d4a",
+        "license_url": "https://huggingface.co/fishaudio/drama-3/blob/main/LICENSE",
     },
     "qwen3_tts_voicedesign": {
         "name": "Qwen3-TTS VoiceDesign 1.7B",

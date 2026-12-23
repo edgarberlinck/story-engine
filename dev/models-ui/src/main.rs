@@ -36,6 +36,10 @@ struct ModelItem {
     size_str: String,
     expected_bytes: u64,
     repo_id: String,
+    /// Optional pinned revision (commit/branch/tag) to download
+    revision: Option<String>,
+    /// Optional glob patterns limiting which repo files are downloaded
+    include: Vec<String>,
     local_path: PathBuf,
     local_bytes: u64,
     checked: bool,
@@ -108,9 +112,12 @@ fn parse_models_py(root: &Path) -> Vec<ModelItem> {
 
     // Parse MODEL_METADATA blocks
     let re_block = Regex::new(
-        r#"(?s)"(\w+)":\s*\{\s*"name":\s*"([^"]+)",\s*"type":\s*"(\w+)",\s*"size":\s*"([^"]+)",\s*"description":\s*"[^"]*",\s*"repo_id":\s*"([^"]+)""#,
+        r#"(?s)"(\w+)":\s*\{\s*"name":\s*"([^"]+)",\s*"type":\s*"(\w+)",\s*"size":\s*"([^"]+)",\s*"description":\s*"[^"]*",\s*"repo_id":\s*"([^"]+)"([^}]*)\}"#,
     )
     .unwrap();
+    let re_revision = Regex::new(r#""revision":\s*"([^"]+)""#).unwrap();
+    let re_include = Regex::new(r#"(?s)"include":\s*\[([^\]]*)\]"#).unwrap();
+    let re_string = Regex::new(r#""([^"]+)""#).unwrap();
 
     let mut items = Vec::new();
     for c in re_block.captures_iter(&src) {
@@ -121,6 +128,12 @@ fn parse_models_py(root: &Path) -> Vec<ModelItem> {
             .cloned()
             .unwrap_or_else(|| format!("models/{}", mtype));
         let local_path = data.join(&base).join(&key);
+        let rest = &c[6];
+        let revision = re_revision.captures(rest).map(|r| r[1].to_string());
+        let include = re_include
+            .captures(rest)
+            .map(|r| re_string.captures_iter(&r[1]).map(|m| m[1].to_string()).collect())
+            .unwrap_or_default();
         let size_str = c[4].to_string();
         let expected = parse_size(&size_str);
         let local = if local_path.exists() { dir_size(&local_path) } else { 0 };
@@ -138,6 +151,8 @@ fn parse_models_py(root: &Path) -> Vec<ModelItem> {
             size_str,
             expected_bytes: expected,
             repo_id: c[5].to_string(),
+            revision,
+            include,
             local_path,
             local_bytes: local,
             checked: false,
@@ -192,9 +207,33 @@ fn ignored_file(name: &str) -> bool {
         .any(|ext| n.ends_with(ext))
 }
 
-/// Fetch the repo file list (name, size) from the HF API.
-fn remote_files(repo_id: &str) -> Result<Vec<(String, u64)>, String> {
-    let url = format!("https://huggingface.co/api/models/{repo_id}?blobs=true");
+/// Match an hf-style include pattern (`*` within a path segment, `**` across).
+fn glob_match(pattern: &str, name: &str) -> bool {
+    let mut re = String::from("^");
+    let mut chars = pattern.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '*' if chars.peek() == Some(&'*') => {
+                chars.next();
+                re.push_str(".*");
+            }
+            '*' => re.push_str("[^/]*"),
+            '?' => re.push_str("[^/]"),
+            c => re.push_str(&regex::escape(&c.to_string())),
+        }
+    }
+    re.push('$');
+    Regex::new(&re).map(|r| r.is_match(name)).unwrap_or(false)
+}
+
+/// Fetch the model's file list (name, size) from the HF API, honouring its
+/// pinned revision and include patterns.
+fn remote_files(item: &ModelItem) -> Result<Vec<(String, u64)>, String> {
+    let repo_id = &item.repo_id;
+    let url = match &item.revision {
+        Some(rev) => format!("https://huggingface.co/api/models/{repo_id}/revision/{rev}?blobs=true"),
+        None => format!("https://huggingface.co/api/models/{repo_id}?blobs=true"),
+    };
     let mut req = ureq::get(&url).timeout(Duration::from_secs(20));
     if let Some(t) = hf_token() {
         req = req.set("Authorization", &format!("Bearer {t}"));
@@ -215,14 +254,16 @@ fn remote_files(repo_id: &str) -> Result<Vec<(String, u64)>, String> {
             ))
         })
         .filter(|(name, _)| !ignored_file(name))
+        .filter(|(name, _)| item.include.is_empty() || item.include.iter().any(|p| glob_match(p, name)))
         .collect())
 }
 
 /// Verify all models against the HF API in a background thread.
-fn spawn_verify(targets: Vec<(usize, String, PathBuf)>, tx: Sender<DlMsg>) {
+fn spawn_verify(targets: Vec<(usize, ModelItem)>, tx: Sender<DlMsg>) {
     thread::spawn(move || {
-        for (idx, repo_id, local) in targets {
-            match remote_files(&repo_id) {
+        for (idx, item) in targets {
+            let local = &item.local_path;
+            match remote_files(&item) {
                 Ok(files) => {
                     let total = files.len();
                     let exact: u64 = files.iter().map(|(_, s)| s).sum();
@@ -276,8 +317,7 @@ fn parse_speed(line: &str) -> Option<f64> {
 
 fn spawn_download(
     idx: usize,
-    repo_id: String,
-    dest: PathBuf,
+    item: ModelItem,
     hf: PathBuf,
     tx: Sender<DlMsg>,
     pid_slot: Arc<Mutex<Option<u32>>>,
@@ -303,9 +343,19 @@ fn spawn_download(
                 let _ = writeln!(l.lock().unwrap(), "[{ts}] {s}");
             }
         };
-        log_line(&format!("=== starting: hf download {repo_id} --local-dir {}", dest.display()));
+        let dest = item.local_path.clone();
+        let mut args = vec!["download".to_string(), item.repo_id.clone()];
+        if let Some(rev) = &item.revision {
+            args.extend(["--revision".to_string(), rev.clone()]);
+        }
+        if !item.include.is_empty() {
+            args.push("--include".to_string());
+            args.extend(item.include.iter().cloned());
+        }
+        log_line(&format!("=== starting: hf {} --local-dir {}", args.join(" "), dest.display()));
         let child = Command::new(&hf)
-            .args(["download", &repo_id, "--local-dir"])
+            .args(&args)
+            .arg("--local-dir")
             .arg(&dest)
             .stdout(Stdio::piped())
             .env("PYTHONUNBUFFERED", "1")
@@ -407,11 +457,7 @@ impl App {
         let mut ls = ListState::default();
         ls.select(Some(0));
         let items = parse_models_py(root);
-        let targets: Vec<(usize, String, PathBuf)> = items
-            .iter()
-            .enumerate()
-            .map(|(i, it)| (i, it.repo_id.clone(), it.local_path.clone()))
-            .collect();
+        let targets: Vec<(usize, ModelItem)> = items.iter().cloned().enumerate().collect();
         spawn_verify(targets, tx.clone());
         App {
             items,
@@ -468,8 +514,7 @@ impl App {
             let log_path = self.log_path_for(idx);
             spawn_download(
                 idx,
-                self.items[idx].repo_id.clone(),
-                self.items[idx].local_path.clone(),
+                self.items[idx].clone(),
                 self.hf.clone(),
                 self.tx.clone(),
                 self.active_pid.clone(),
@@ -527,14 +572,7 @@ impl App {
                         self.start_next();
                     }
                     // Re-verify against the HF API after any download ends
-                    spawn_verify(
-                        vec![(
-                            idx,
-                            self.items[idx].repo_id.clone(),
-                            self.items[idx].local_path.clone(),
-                        )],
-                        self.tx.clone(),
-                    );
+                    spawn_verify(vec![(idx, self.items[idx].clone())], self.tx.clone());
                 }
                 DlMsg::Verified(idx, missing, total, exact_bytes) => {
                     let it = &mut self.items[idx];
@@ -620,7 +658,7 @@ fn main() -> io::Result<()> {
 
     if list_mode {
         for it in parse_models_py(&root) {
-            let (status, files) = match remote_files(&it.repo_id) {
+            let (status, files) = match remote_files(&it) {
                 Ok(fs) => {
                     let missing = fs
                         .iter()

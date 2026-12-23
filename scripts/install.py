@@ -18,13 +18,16 @@ def download(name: str, model_type: str) -> bool:
     from huggingface_hub import snapshot_download
     from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError
 
-    repo_id = MODEL_METADATA[name]["repo_id"]
+    metadata = MODEL_METADATA[name]
+    repo_id = metadata["repo_id"]
     destination = DATA_DIR / MODEL_PATHS[model_type] / name
     print(f"Downloading {name} ({repo_id}) -> {destination}")
     try:
         snapshot_download(
             repo_id,
             local_dir=destination,
+            revision=metadata.get("revision"),
+            allow_patterns=metadata.get("include"),
             ignore_patterns=["*.jpg", "*.jpeg", "*.png", "*.gif", "*.md"],
         )
     except GatedRepoError:
