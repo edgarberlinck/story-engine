@@ -1,0 +1,189 @@
+import base64
+import io
+import json
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import HTTPServer
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+from api import media
+from api.server import Handler
+
+
+def png_base64(color="red", size=(32, 32)):
+    buffer = io.BytesIO()
+    Image.new("RGB", size, color).save(buffer, format="PNG")
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
+def fake_image(*args, **kwargs):
+    output = next(a for a in args if isinstance(a, Path) and a.suffix == ".png"
+                  and a.name in {"character.png", "scene.png", "frame.png"})
+    output.write_bytes(b"png")
+    return output
+
+
+def fake_file(name, data=b"data"):
+    def write(*args, **kwargs):
+        output = next(a for a in args if isinstance(a, Path) and a.name == name)
+        output.write_bytes(data)
+        return output
+    return write
+
+
+class ReferencePromptTests(unittest.TestCase):
+    def test_numbers_scene_reference_then_characters(self):
+        inputs = media.Inputs(Path("."), Path("ref.png"), [("Joana", Path("a")), ("Marcão", Path("b"))])
+        prompt = media.reference_prompt("They dance", inputs)
+        self.assertIn("Image 1 is the scene reference", prompt)
+        self.assertIn("Image 2 is the character sheet of Joana", prompt)
+        self.assertIn("Image 3 is the character sheet of Marcão", prompt)
+        self.assertTrue(prompt.endswith("They dance"))
+        self.assertEqual(inputs.images, [Path("ref.png"), Path("a"), Path("b")])
+
+
+class InputTests(unittest.TestCase):
+    def test_accepts_data_urls_and_rejects_bad_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inputs = media.read_inputs(
+                {"reference": "data:image/png;base64," + png_base64()}, Path(tmp), False
+            )
+            self.assertTrue(inputs.reference.is_file())
+            with self.assertRaisesRegex(media.InvalidRequest, "valid image"):
+                media.read_inputs({"reference": base64.b64encode(b"nope").decode()}, Path(tmp), False)
+
+    def test_paths_only_when_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sheet.png"
+            path.write_bytes(base64.b64decode(png_base64()))
+            payload = {"characters": [{"name": "Joana", "image": str(path)}]}
+            with self.assertRaises(media.InvalidRequest):
+                media.read_inputs(payload, Path(tmp), False)
+            inputs = media.read_inputs(payload, Path(tmp), True)
+            self.assertEqual(inputs.characters[0][0], "Joana")
+
+    def test_character_entries_need_name_and_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for characters in ([{"image": png_base64()}], [{"name": "A"}], ["x"], "x"):
+                with self.assertRaises(media.InvalidRequest):
+                    media.read_inputs({"characters": characters}, Path(tmp), False)
+
+
+class OperationTests(unittest.TestCase):
+    def test_character_without_reference_uses_flux_dev(self):
+        with mock.patch("generators.image.text_to_image", side_effect=fake_image) as t2i:
+            data, content_type = media.generate_character({"prompt": "a knight", "name": "Ada"})
+        self.assertEqual((data, content_type), (b"png", "image/png"))
+        self.assertEqual(t2i.call_args.kwargs["model"], "flux_dev")
+        self.assertIn("Character design sheet for Ada: a knight", t2i.call_args.args[0])
+
+    def test_character_with_reference_uses_klein(self):
+        with mock.patch("generators.image.image_from_references", side_effect=fake_image) as refs:
+            media.generate_character({"prompt": "a knight", "reference": png_base64()})
+        self.assertEqual(len(refs.call_args.args[1]), 1)
+        with self.assertRaisesRegex(media.InvalidRequest, "flux_klein"):
+            media.generate_character({"prompt": "x", "reference": png_base64(), "model": "flux_dev"})
+
+    def test_scene_requires_an_image_and_passes_all_references(self):
+        with self.assertRaisesRegex(media.InvalidRequest, "reference and/or characters"):
+            media.generate_scene({"prompt": "x"})
+        with mock.patch("generators.image.image_from_references", side_effect=fake_image) as refs:
+            media.generate_scene({
+                "prompt": "Joana greets Marcão", "reference": png_base64(),
+                "characters": [{"name": "Joana", "image": png_base64("blue")},
+                               {"name": "Marcão", "image": png_base64("green")}],
+            })
+        self.assertEqual(len(refs.call_args.args[1]), 3)
+
+    def test_video_composes_frame_and_adds_lip_synced_speech_and_sound(self):
+        with mock.patch("generators.image.image_from_references", side_effect=fake_image) as refs, \
+             mock.patch("generators.video.animate", side_effect=fake_file("video.mp4")) as animate, \
+             mock.patch("generators.audio.speak", side_effect=fake_file("speech.wav")) as speak, \
+             mock.patch("generators.lipsync.lip_sync", side_effect=fake_file("synced.mp4")) as sync, \
+             mock.patch("generators.audio.ambient_sound", side_effect=fake_file("sound.wav")) as sound, \
+             mock.patch("generators.av.duration", return_value=3.5), \
+             mock.patch("generators.av.add_audio", side_effect=fake_file("final.mp4", b"mp4")) as mix:
+            data, content_type = media.generate_video({
+                "prompt": "Joana waves",
+                "characters": [{"name": "Joana", "image": png_base64()}],
+                "speech": {"text": "Olá", "voice": "warm", "language": "Portuguese"},
+                "sound": "rain",
+            })
+        self.assertEqual((data, content_type), (b"mp4", "video/mp4"))
+        self.assertEqual(refs.call_args.kwargs["width"], 832)
+        self.assertEqual(animate.call_args.args[0].name, "frame.png")
+        self.assertEqual(speak.call_args.kwargs["language"], "Portuguese")
+        self.assertEqual(sync.call_args.args[0].name, "video.mp4")
+        self.assertEqual(sound.call_args.args[1], 3.5)
+        self.assertEqual(mix.call_args.args[0].name, "synced.mp4")
+
+    def test_video_with_reference_animates_it_and_speech_without_lip_sync(self):
+        with mock.patch("generators.image.image_from_references") as refs, \
+             mock.patch("generators.video.animate", side_effect=fake_file("video.mp4")) as animate, \
+             mock.patch("generators.audio.speak", side_effect=fake_file("speech.wav")), \
+             mock.patch("generators.lipsync.lip_sync") as sync, \
+             mock.patch("generators.av.add_audio", side_effect=fake_file("spoken.mp4")) as mix:
+            media.generate_video({
+                "prompt": "pan", "reference": png_base64(),
+                "speech": {"text": "Hi", "voice": "narrator", "lip_sync": False},
+            })
+        refs.assert_not_called()
+        sync.assert_not_called()
+        self.assertEqual(animate.call_args.args[0].name, "reference.png")
+        self.assertTrue(mix.call_args.kwargs["loop_video"])
+
+    def test_video_rejects_bad_speech(self):
+        for speech in ("hi", {"text": "hi"}, {"text": "hi", "voice": "v", "lip_sync": "yes"}):
+            with self.assertRaises(media.InvalidRequest):
+                media.generate_video({"prompt": "x", "reference": png_base64(), "speech": speech})
+
+
+class HttpTests(unittest.TestCase):
+    def setUp(self):
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def post(self, path, payload):
+        request = urllib.request.Request(
+            self.url + path, json.dumps(payload).encode(),
+            {"Content-Type": "application/json"},
+        )
+        return urllib.request.urlopen(request)
+
+    def test_returns_media_bytes(self):
+        with mock.patch("generators.audio.speak", side_effect=fake_file("voice.wav", b"wav")):
+            response = self.post("/voice", {"text": "hi", "prompt": "calm"})
+        self.assertEqual(response.headers["Content-Type"], "audio/wav")
+        self.assertEqual(response.read(), b"wav")
+
+    def test_validation_errors_are_400_and_paths_are_rejected(self):
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            self.post("/scene", {"prompt": "x", "reference": "/etc/hosts"})
+        self.assertEqual(error.exception.code, 400)
+        self.assertIn("base64", json.loads(error.exception.read())["error"])
+
+
+class McpTests(unittest.TestCase):
+    def test_saves_to_output_directory(self):
+        from api import mcp_server
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch("generators.audio.speak", side_effect=fake_file("voice.wav", b"wav")):
+            result = mcp_server.voice("hi", "calm", output_path=tmp)
+            self.assertEqual(Path(result["path"]).read_bytes(), b"wav")
+            self.assertEqual(Path(result["path"]).name, "voice.wav")
+
+
+if __name__ == "__main__":
+    unittest.main()

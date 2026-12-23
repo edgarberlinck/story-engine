@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate and benchmark an image-conditioned Cosmos video with MLX."""
+"""Generate an image-conditioned Cosmos 3 video with MLX (runs in .venv-cosmos-mlx)."""
 
 import argparse
 import json
@@ -16,10 +16,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-dir", required=True)
     parser.add_argument("--image", required=True)
-    parser.add_argument("--source-image", required=True)
     parser.add_argument("--prompt", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--metrics", required=True)
+    parser.add_argument("--metrics", default=None)
     parser.add_argument("--width", type=int, required=True)
     parser.add_argument("--height", type=int, required=True)
     parser.add_argument("--frames", type=int, required=True)
@@ -84,10 +83,12 @@ def main() -> None:
         codec="libx264",
         quality=8,
     )
+    print(f"Generated {frames.shape[0]} frames at {args.width}x{args.height}.")
+    if args.metrics is None:
+        return
     metrics = {
-        "model": "cosmos3_nano_mlx_i2v",
+        "model": "cosmos3_nano",
         "prompt": args.prompt,
-        "image": args.source_image,
         "seed": args.seed,
         "fps": args.fps,
         "duration_ms": duration_ms,
@@ -102,7 +103,6 @@ def main() -> None:
     metrics_path = Path(args.metrics)
     metrics_path.parent.mkdir(parents=True, exist_ok=True)
     metrics_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
-    print(f"Generated {frames.shape[0]} frames at {args.width}x{args.height}.")
 
 
 if __name__ == "__main__":

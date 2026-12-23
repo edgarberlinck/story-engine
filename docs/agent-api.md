@@ -1,98 +1,101 @@
 # Agent API and MCP
 
-The HTTP and MCP interfaces use local models; they do not call a hosted provider
-or save generated characters or scenes to the database. Requests use temporary
-files that are removed after the response. Model downloads and caches are
-managed separately. Generation is expensive and can require substantial RAM,
-GPU memory, model licenses and Hugging Face authentication; Flux Dev is gated.
+Stateless generation for other models: send a prompt plus references, get the
+file back. Nothing is stored; temporary files are deleted after each request.
 
-Install the project's dependencies and selected models (`make install` or
-`make models`). VoiceDesign requires the local `qwen3_tts_voicedesign`
-checkpoint and the existing voice engine currently uses Apple MPS. Start from
-the repository root:
+## Images in requests
 
-```sh
-python -m api.server
+Every image (`reference`, `characters[].image`) is base64 or a data URL
+(`data:image/png;base64,...`). The MCP server also accepts absolute file paths.
+
+`characters` is a list of up to 6 named character sheets:
+
+```json
+[{"name": "Joana", "image": "<base64>"}, {"name": "Marcão Babuino", "image": "<base64>"}]
 ```
 
-The server listens on `127.0.0.1:8000` by default; `--host` and `--port`
-override these. It has no authentication or TLS: do not expose it to untrusted
-networks. It handles one request at a time. Requests are JSON, limited to 16 MiB;
-successful responses are raw PNG or WAV bytes, and errors are JSON with an
-`error` field. The `model` field uses registry keys, not provider URLs.
+Refer to characters by name in the prompt. The model is told which image is
+which ("Image 1 is the scene reference. Image 2 is the character sheet of
+Joana. ...").
 
-```sh
-curl -sS http://127.0.0.1:8000/character \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"Ada","prompt":"an astronaut in a blue suit","model":"flux_dev"}' \
-  -o character.png
+## Operations
+
+| Operation | Fields | Returns |
+|-----------|--------|---------|
+| `character` | `prompt`, `name?`, `reference?`, `model?` (`flux_dev` \| `flux_klein`) | PNG multi-view character sheet. Without a reference, FLUX.1-dev (default). With one, FLUX.2 Klein keeps the identity of the referenced character. |
+| `scene` | `prompt`, `reference?`, `characters?`, `width?`, `height?` (256–2048, multiples of 16, default 1024), `seed?` | PNG composed by FLUX.2 Klein. Needs at least one image. |
+| `video` | `prompt`, `reference?`, `characters?`, `speech?`, `sound?`, `seed?` | MP4, 832x480. See below. |
+| `voice` | `text`, `prompt` (voice description), `language?` (default English) | WAV, Qwen3-TTS VoiceDesign |
+
+### Video
+
+1. **Start frame:** `reference` is used as the first frame (letterboxed to 832x480,
+   never distorted). Without it, a frame is composed from `characters` with
+   FLUX.2 Klein. When `reference` is given, `characters` are ignored: Cosmos
+   conditions on a single image.
+2. **Motion:** Cosmos 3 Nano (MLX) animates the frame following `prompt`:
+   48 frames at 24 fps (2 s), 30 steps.
+3. **Speech** (optional), `{"text", "voice", "language?", "lip_sync?": true}`:
+   the line is spoken in a voice designed from `voice`.
+   - `lip_sync: true` (default): LatentSync 1.6 re-renders the mouth of the
+     most prominent face. The clip is looped back and forth to the speech
+     length (25 fps output). Every frame needs a detectable face of at least
+     about 50x80 px; otherwise the request fails, so use `lip_sync: false` for
+     wide shots or off-screen narration.
+   - `lip_sync: false`: the speech is muxed over the clip, looped to the speech length.
+4. **Sound** (optional), a text description of ambient sound or effects
+   (Stable Audio Open), generated for the final clip length and mixed under any speech.
+
+## HTTP
+
+```bash
+make serve   # http://127.0.0.1:8000 (python -m api.server --host/--port)
 ```
 
-`POST /character`: `name` and `prompt` are required; `model` defaults to
-`flux_dev` and may be `flux_dev`, `flux_klein`, or `sdxl`. The character-sheet
-layout is prompt-directed and model output is not guaranteed to follow it.
+`POST /character | /scene | /video | /voice` with a JSON body (≤ 64 MiB).
+Success returns the raw file with its `Content-Type`; errors return
+`{"error": "..."}` with 400 (invalid request) or 500.
 
-`POST /scene`: `prompt` and `image_base64` (raw base64 of the character image,
-not a data URL) are required. `model` defaults to `flux_klein`, whose reference
-pipeline conditions on the supplied image. `flux_dev` and `sdxl` use the
-existing image-to-image pipeline, which also tries to preserve pose and framing.
-Identity consistency is not guaranteed.
-
-```sh
-python -c 'import base64,json; print(json.dumps({"prompt":"Ada enters a cave", "image_base64":base64.b64encode(open("character.png","rb").read()).decode()}))' |
-  curl -sS http://127.0.0.1:8000/scene -H 'Content-Type: application/json' --data-binary @- -o scene.png
-```
-
-`POST /voice`: `text` is the words to speak; `prompt` describes the desired
-voice. Optional `language` defaults to `English`; `model` must be
-`qwen3_tts_voicedesign`.
-
-```sh
-curl -sS http://127.0.0.1:8000/voice \
-  -H 'Content-Type: application/json' \
-  -d '{"text":"Hello there","prompt":"a warm and calm voice","language":"English"}' \
-  -o voice.wav
+```bash
+IMG=$(base64 -i joana.png)
+curl -s localhost:8000/video -H 'Content-Type: application/json' -o out.mp4 -d @- <<JSON
+{
+  "prompt": "Joana waves at the camera and smiles",
+  "characters": [{"name": "Joana", "image": "$IMG"}],
+  "speech": {"text": "Oi, Marcão!", "voice": "Young Brazilian woman, bright voice", "language": "Portuguese"},
+  "sound": "busy street market ambience"
+}
+JSON
 ```
 
 ## MCP
 
-The stdio MCP server exposes `character`, `scene`, and `voice` tools with the
-same fields and defaults. Each returns `content_type` and `data_base64`; decode
-the latter to obtain the PNG or WAV. It does not need the HTTP server running.
-Generation runs serially within the MCP process.
+`.github/mcp.json` launches `.venv/bin/python scripts/run_agent_mcp.py` (stdio).
+Tools: `character`, `scene`, `video`, `voice`, with the same fields. Each tool
+also takes `output_path` (file or directory): the result is saved there and
+the tool returns `{"content_type", "path"}` instead of `{"content_type",
+"data_base64"}`. Prefer `output_path` for video. Requests run one at a time.
 
-The shared `.github/mcp.json` configures the `story-engine` local stdio server.
-In each checkout or worktree, create `.venv` at the repository root and install
-the dependencies there (macOS/Linux):
+## Cost (M5 Pro, 64 GB)
 
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+| Step | Time | Peak memory |
+|------|------|-------------|
+| Voice (Qwen3-TTS) | ~10 s | small |
+| Ambient sound, 4 s (Stable Audio Open, 100 steps) | ~1.5 min | moderate |
+| Scene / character with references (Klein, 4 steps) | ~10 s | moderate |
+| Character without reference (FLUX.1-dev, 30 steps) | minutes | large |
+| Video (Cosmos 3 Nano MLX, 2 s) | ~7 min | ~29 GB |
+| Lip sync (LatentSync 1.6, MPS FP32) | ~5 min per second of speech | ~11 GB RAM + MPS |
+
+Models load per request and are released afterwards.
+
+## Setup
+
+```bash
+make install                 # main env, weights, and both isolated runtimes
+make setup-cosmos-mlx-env    # .venv-cosmos-mlx (python3.12)
+make setup-latentsync-env    # .venv-latentsync (python3.10) + vendor/LatentSync
 ```
 
-In the Copilot app, open **Settings > story-engine > Repository customizations
-> MCP servers**, click **Refresh**, and review and trust the repository and
-server if prompted. Enable the server or its tools if necessary. The command
-and script paths in the configuration are relative to the repository workspace;
-the `.venv` must exist in the active worktree, not just another checkout.
-The server can start without downloaded model weights, but generation needs the
-selected model installed locally or available through the Hugging Face cache;
-an uncached model may trigger a download. See the model licenses and hardware
-requirements before generating. Avoid concurrent HTTP/MCP generation when
-memory is limited.
-
-## Experimental video
-
-Cosmos3 Nano and MiniMax-H3 are listed in `models.py`, and their model cards
-describe image-to-video support. However, the existing generic benchmark
-loader does not implement their model-specific requirements. Cosmos3's
-Diffusers pipeline requires `cosmos-guardrail` by default, whose available
-versions conflict with the project's pinned Torch or Transformers versions.
-MiniMax-H3 requires a modular pipeline, not the legacy `DiffusionPipeline`.
-NVIDIA documents Linux and NVIDIA GPUs as the tested Cosmos3 platform.
-Consequently neither `/animate` nor an MCP animation tool is exposed until a
-compatible dependency stack and real inference can be validated.
-
-Sources: [Cosmos3 model card](https://huggingface.co/nvidia/Cosmos3-Nano),
-[Cosmos3 Diffusers pipeline](https://huggingface.co/docs/diffusers/v0.39.0/en/api/pipelines/cosmos3),
-[MiniMax-H3 Diffusers pipeline](https://huggingface.co/docs/diffusers/main/en/api/pipelines/minimax_h3).
+`ffmpeg` must be on `PATH`. LatentSync downloads its face detector and
+`stabilityai/sd-vae-ft-mse` on first run.
