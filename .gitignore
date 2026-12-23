@@ -8,6 +8,7 @@ ENV/
 
 # Model directories (will be populated by install script)
 models/
+/models
 
 # Python
 __pycache__/
@@ -54,3 +55,6 @@ scripts/seed_*.py
 
 # Third-party sources installed by setup scripts
 vendor/
+
+# Release builds
+dist/

@@ -54,17 +54,16 @@ client timeouts, so both surfaces expose jobs. A job reports `job_id`,
 `operation`, `status` (`queued`, `running`, `done` or `failed`), `stage` (for
 example `animating (Cosmos 3, about 7 min)`), `elapsed_seconds` and, when
 finished, `content_type` and `error`. The last 32 finished jobs are kept in
-memory until the server stops.
+memory until the service restarts.
 
 ## HTTP
 
-```bash
-make serve   # http://127.0.0.1:8000 (python -m api.server --host/--port)
-```
+The installed service listens on `http://127.0.0.1:8000` (host and port can be
+changed in `~/.story-engine/config.json`). From a checkout: `make serve`.
 
 | Request | Response |
 |---------|----------|
-| `GET /health` | `{"status": "ok", "operations": [...]}` |
+| `GET /health` | `{"status": "ok", "version", "operations": [...], "jobs": {"running": job or null, "queued": n}}` |
 | `POST /<operation>` | Waits and returns the file with its `Content-Type` (fine for `voice`, `scene`, `character`) |
 | `POST /jobs/<operation>` | `202` with the job and a `Location: /jobs/<id>` header |
 | `GET /jobs/<id>` | Job status |
@@ -90,9 +89,11 @@ curl -sf localhost:8000/jobs/$JOB/result -o out.mp4
 
 ## MCP
 
-Stdio server: `<repo>/.venv/bin/python <repo>/scripts/run_agent_mcp.py`. It works
-from any working directory. Model and subprocess output goes to stderr, so it
-never corrupts the protocol stream.
+Stdio server: `story-engine mcp`. It is a thin client of the installed service
+(`STORY_ENGINE_URL`, from `config.json`): it reads input files, submits jobs to
+the service and writes results to `output_path`, so every agent shares the one
+GPU queue and the service log. If the service is down, tools fail with
+"run `story-engine start`". From a checkout, `make mcp` runs the models in-process instead.
 
 Tools `character`, `scene`, `video` and `voice` take the same fields plus:
 
@@ -108,13 +109,16 @@ Failures (invalid input, relative `output_path`, generation errors) are MCP tool
 
 ## Client setup
 
-`make integrate` (script `scripts/integrate.py`, `--dry-run` to preview):
+The installer (`story-engine setup --activate`, run on install and update) does this for the
+installed service; `make integrate` does the same for a checkout (`--dry-run` to preview):
 
 - symlinks the skills in `.agents/skills/` into `~/.agents/skills` (GitHub
   Copilot CLI, Codex, opencode) and `~/.claude/skills` (Claude Code);
-- registers the MCP server with absolute paths in `~/.copilot/mcp-config.json`
+- registers the MCP server (`~/.story-engine/bin/story-engine mcp`) in `~/.copilot/mcp-config.json`
   and `~/.codex/config.toml` (keeps other servers);
 - removes the old `story-engine-media` skill.
+
+`story-engine uninstall` removes the skills, MCP entries and the service.
 
 Inside this repository, Copilot also picks up `.github/mcp.json` and `.agents/skills`.
 
@@ -127,12 +131,12 @@ Skills:
 | `story-engine-video` | Animated clips with speech, lip sync and ambient sound |
 | `story-engine-voice` | Designed voices / narration (WAV) |
 
-Other clients, with `PY=<repo>/.venv/bin/python` and `MCP=<repo>/scripts/run_agent_mcp.py`:
+Other clients, with `SE=~/.story-engine/bin/story-engine` (use the expanded absolute path):
 
-- Claude Code: `claude mcp add --scope user story-engine -- $PY $MCP`
-- VS Code (`.vscode/mcp.json`): `{"servers": {"story-engine": {"type": "stdio", "command": "$PY", "args": ["$MCP"]}}}`
-- opencode (`opencode.json`): `{"mcp": {"story-engine": {"type": "local", "command": ["$PY", "$MCP"]}}}`
-- Claude Desktop (`claude_desktop_config.json`): `{"mcpServers": {"story-engine": {"command": "$PY", "args": ["$MCP"]}}}`
+- Claude Code: `claude mcp add --scope user story-engine -- $SE mcp`
+- VS Code (`.vscode/mcp.json`): `{"servers": {"story-engine": {"type": "stdio", "command": "$SE", "args": ["mcp"]}}}`
+- opencode (`opencode.json`): `{"mcp": {"story-engine": {"type": "local", "command": ["$SE", "mcp"]}}}`
+- Claude Desktop (`claude_desktop_config.json`): `{"mcpServers": {"story-engine": {"command": "$SE", "args": ["mcp"]}}}`
 - Anything else: copy a `SKILL.md` into the agent's instructions and use the HTTP API.
 
 ## Cost (M5 Pro, 64 GB)
@@ -148,7 +152,49 @@ Other clients, with `PY=<repo>/.venv/bin/python` and `MCP=<repo>/scripts/run_age
 
 Models load per request and are released afterwards.
 
-## Setup
+## Install and operate
+
+```bash
+curl -fsSL https://github.com/edgarberlinck/story-engine/releases/latest/download/install.sh | bash
+story-engine models    # download the weights (TUI; `hf auth login` first for gated models)
+```
+
+The installer needs macOS on Apple Silicon and Homebrew (it installs `ffmpeg`,
+`python@3.12` and `python@3.10` if missing). It installs into
+`~/.story-engine` (`STORY_ENGINE_HOME`):
+
+| Path | Content |
+|------|---------|
+| `app/<version>/`, `app/current` | Released code; the last 2 versions are kept |
+| `.venv`, `.venv-cosmos-mlx`, `.venv-latentsync`, `vendor/` | Python runtimes and LatentSync sources, shared by versions |
+| `models/` | Model weights |
+| `logs/story-engine.log` | Operations log (requests, job stages, timings, model output), rotated at 20 MB |
+| `bin/story-engine` | The CLI, linked from `~/.local/bin/story-engine` |
+
+The service is a launchd agent (`~/Library/LaunchAgents/io.github.edgarberlinck.story-engine.plist`)
+that starts at login and restarts if it crashes.
+
+| Command | Effect |
+|---------|--------|
+| `story-engine status` | Service state, API health, running job and stage, queue |
+| `story-engine start` / `stop` / `restart` | Control the service (`stop`/`restart` refuse while a job runs unless `--force`; a stopped service starts again at the next login) |
+| `story-engine log [-n N] [--watch]` | Show or follow the operations log |
+| `story-engine models [--list]` | Manage and download model weights |
+| `story-engine update [--check] [--version X]` | Install the latest (or a given) GitHub release |
+| `story-engine mcp` | MCP server on stdio |
+| `story-engine uninstall` | Remove the service and agent integration; keeps `~/.story-engine` |
+
+### Releases
+
+Every push to `main` runs `.github/workflows/release.yml`: lint and tests, the
+`models-ui` build, then a GitHub release `v<version>` with
+`story-engine-<version>-macos-arm64.tar.gz`, its `.sha256` and `install.sh`.
+`VERSION` holds the base version: the first release is `1.0.0`, and each later
+push bumps the patch (`1.0.1`, `1.0.2`, ...). Raise `VERSION` (e.g. to `1.1.0`)
+to start a new line. `make package VERSION=x` builds the same tarball locally;
+`STORY_ENGINE_TARBALL=dist/<tarball> ./install.sh` installs it.
+
+### From a checkout
 
 ```bash
 make install                 # main env, weights, and both isolated runtimes

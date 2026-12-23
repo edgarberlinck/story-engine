@@ -35,6 +35,7 @@ returns the generated file. There are no projects, database or saved state.
 - `make test`: unit tests (generators are mocked; ffmpeg muxing runs for real)
 - `make serve` / `make mcp`: run the HTTP API / MCP server
 - `make integrate`: install skills and register the MCP server in local agents
+- `make package VERSION=x`: build the release tarball (CI releases every push to main)
 - `make check`: lint and tests
 - `make models`, `make models-ui`: download or manage weights
 - `make setup-cosmos-mlx-env`, `make setup-latentsync-env`: isolated runtimes

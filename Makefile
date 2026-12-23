@@ -11,6 +11,7 @@ help:
 	@echo "make serve                 - Run the HTTP API on 127.0.0.1:8000"
 	@echo "make mcp                   - Run the MCP server on stdio"
 	@echo "make integrate             - Install skills + register MCP in local agents"
+	@echo "make package [VERSION=x]   - Build the release tarball into dist/"
 	@echo "make test                  - Run the tests"
 	@echo "make lint                  - Lint with Flake8"
 	@echo "make check                 - Lint and test"
@@ -52,13 +53,19 @@ mcp:
 integrate:
 	$(PYTHON) scripts/integrate.py
 
+.PHONY: package
+package:
+	cargo build --release --manifest-path dev/models-ui/Cargo.toml
+	$(PYTHON) scripts/release.py package $(or $(VERSION),$(shell $(PYTHON) scripts/release.py next-version)) \
+		--models-ui dev/models-ui/target/release/models-ui --out dist
+
 .PHONY: test
 test:
 	$(PYTHON) -m unittest discover -s tests -t . -v
 
 .PHONY: lint check
 lint:
-	$(PYTHON) -m flake8 --max-line-length 120 api generators scripts tests models.py
+	$(PYTHON) -m flake8 --max-line-length 120 api generators scripts service tests models.py
 
 check: lint test
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download the registered models into models/<type>/<name>.
+"""Download the registered models into <data dir>/models/<type>/<name>.
 
 Usage: python scripts/install.py [model_name ...]   (default: all models)
 """
@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from generators.common import DATA_DIR  # noqa: E402
 from models import MODEL_METADATA, MODEL_PATHS, MODEL_REGISTRIES  # noqa: E402
 
 
@@ -18,7 +19,7 @@ def download(name: str, model_type: str) -> bool:
     from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError
 
     repo_id = MODEL_METADATA[name]["repo_id"]
-    destination = ROOT / MODEL_PATHS[model_type] / name
+    destination = DATA_DIR / MODEL_PATHS[model_type] / name
     print(f"Downloading {name} ({repo_id}) -> {destination}")
     try:
         snapshot_download(
