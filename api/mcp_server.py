@@ -3,6 +3,9 @@
 Every tool submits a job and waits up to ``wait_seconds`` for it. Fast
 operations return the result directly; slow ones (video) return a job id to
 poll with the ``job`` tool, so clients with short tool timeouts keep working.
+
+With ``STORY_ENGINE_URL`` set (``story-engine mcp``), jobs run in the
+installed service, which owns the GPU; otherwise they run in this process.
 """
 
 import base64
@@ -13,11 +16,12 @@ from pathlib import Path
 from typing import Annotated
 
 import anyio
+import httpx
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import BaseModel, Field
 
-from api.jobs import default_queue
+from api.jobs import default_queue, save_result
 
 DEFAULT_WAIT_SECONDS = 45
 MAX_WAIT_SECONDS = 50
@@ -67,10 +71,18 @@ def _report(job) -> dict:
 
 
 async def _wait(job, wait_seconds: int) -> dict:
-    timeout = max(0, min(wait_seconds, MAX_WAIT_SECONDS))
+    timeout = _clamp(wait_seconds)
     # Wait off the event loop so other requests (polls, pings) are still served.
     await anyio.to_thread.run_sync(job.done.wait, timeout)
     return _report(job)
+
+
+def _clamp(wait_seconds: int) -> int:
+    return max(0, min(wait_seconds, MAX_WAIT_SECONDS))
+
+
+def _service_url() -> str | None:
+    return os.environ.get("STORY_ENGINE_URL") or None
 
 
 async def _submit(operation: str, payload: dict, output_path: str | None, wait_seconds: int) -> dict:
@@ -80,8 +92,91 @@ async def _submit(operation: str, payload: dict, output_path: str | None, wait_s
         if not target.is_absolute():
             raise ToolError("output_path must be an absolute path")
     payload = {key: value for key, value in payload.items() if value is not None}
+    if _service_url():
+        return await _remote_submit(operation, payload, target, wait_seconds)
     job = default_queue().submit(operation, payload, allow_paths=True, output_path=target)
     return await _wait(job, wait_seconds)
+
+
+# Remote mode: the service only accepts base64 images and returns bytes, so
+# this process reads input files and writes results to output_path itself.
+_remote_targets: dict[str, Path | None] = {}
+_remote_saved: dict[str, dict] = {}
+
+
+def _inline_image(value):
+    if isinstance(value, str):
+        path = Path(value.strip()).expanduser()
+        if path.is_absolute() and path.is_file():
+            return base64.b64encode(path.read_bytes()).decode("ascii")
+    return value
+
+
+def _inline_files(payload: dict) -> dict:
+    payload = dict(payload)
+    if "reference" in payload:
+        payload["reference"] = _inline_image(payload["reference"])
+    if isinstance(payload.get("characters"), list):
+        payload["characters"] = [
+            {**c, "image": _inline_image(c.get("image"))} if isinstance(c, dict) else c
+            for c in payload["characters"]
+        ]
+    return payload
+
+
+async def _request(client: httpx.AsyncClient, method: str, path: str, **kwargs) -> httpx.Response:
+    try:
+        response = await client.request(method, path, **kwargs)
+    except httpx.TransportError as exc:
+        raise ToolError(
+            f"Story Engine service is not reachable at {client.base_url} ({exc}). "
+            "Start it with `story-engine start`."
+        ) from None
+    if response.status_code >= 400:
+        try:
+            message = response.json().get("error")
+        except ValueError:
+            message = None
+        raise ToolError(message or f"Service error {response.status_code}")
+    return response
+
+
+def _client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(base_url=_service_url(), timeout=httpx.Timeout(30, read=300))
+
+
+async def _remote_submit(operation: str, payload: dict, target: Path | None, wait_seconds: int) -> dict:
+    async with _client() as client:
+        response = await _request(client, "POST", f"/jobs/{operation}", json=_inline_files(payload))
+        job_id = response.json()["job_id"]
+        _remote_targets[job_id] = target
+        return await _remote_wait(client, job_id, wait_seconds)
+
+
+async def _remote_wait(client: httpx.AsyncClient, job_id: str, wait_seconds: int) -> dict:
+    if job_id in _remote_saved:
+        return _remote_saved[job_id]
+    deadline = anyio.current_time() + _clamp(wait_seconds)
+    while True:
+        info = (await _request(client, "GET", f"/jobs/{job_id}")).json()
+        remaining = deadline - anyio.current_time()
+        if info["status"] in ("done", "failed") or remaining <= 0:
+            break
+        await anyio.sleep(min(1.0, remaining))
+    if info["status"] == "failed":
+        raise ToolError(info.get("error") or "Generation failed")
+    if info["status"] != "done":
+        info["next"] = f"Call job(job_id='{job_id}') to wait for the result"
+        return info
+    data = (await _request(client, "GET", f"/jobs/{job_id}/result")).content
+    target = _remote_targets.pop(job_id, None)
+    if target is None:
+        info["data_base64"] = base64.b64encode(data).decode("ascii")
+        return info
+    stem = f"{info['operation']}-{job_id}"
+    info["path"] = str(save_result(data, info["content_type"], target, stem))
+    _remote_saved[job_id] = info
+    return info
 
 
 @mcp.tool()
@@ -171,6 +266,9 @@ async def job(
     wait_seconds: WaitSeconds = DEFAULT_WAIT_SECONDS,
 ) -> dict:
     """Wait for a generation job and return its status, stage and result."""
+    if _service_url():
+        async with _client() as client:
+            return await _remote_wait(client, job_id, wait_seconds)
     found = default_queue().get(job_id)
     if found is None:
         raise ToolError(f"Unknown or expired job: {job_id}")

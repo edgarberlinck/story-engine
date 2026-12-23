@@ -55,10 +55,31 @@ class Job:
         return info
 
 
+def describe(payload: dict) -> str:
+    """One log line about a request, without image data."""
+    parts = []
+    for key in ("name", "prompt", "text", "sound", "language", "model", "seed"):
+        value = payload.get(key)
+        if value is not None:
+            text = str(value)
+            parts.append(f"{key}={text[:80] + '…' if len(text) > 80 else text!r}")
+    if payload.get("reference") is not None:
+        parts.append("reference=<image>")
+    characters = payload.get("characters")
+    if isinstance(characters, list):
+        names = [c.get("name", "?") for c in characters if isinstance(c, dict)]
+        parts.append(f"characters={names}")
+    speech = payload.get("speech")
+    if isinstance(speech, dict):
+        parts.append(f"speech={str(speech.get('text', ''))[:80]!r} lip_sync={speech.get('lip_sync', True)}")
+    return " ".join(parts)
+
+
 class JobQueue:
     def __init__(self):
         self._queue: queue.Queue[Job] = queue.Queue()
         self._jobs: dict[str, Job] = {}
+        self._current: Job | None = None
         self._lock = threading.Lock()
         self._worker = threading.Thread(target=self._work, name="generation", daemon=True)
         self._worker.start()
@@ -72,7 +93,15 @@ class JobQueue:
             self._jobs[job.id] = job
             self._prune()
         self._queue.put(job)
+        logger.info("job %s queued: %s %s", job.id, operation, describe(payload))
         return job
+
+    def snapshot(self) -> dict:
+        current = self._current
+        return {
+            "running": current.summary() if current else None,
+            "queued": self._queue.qsize(),
+        }
 
     def get(self, job_id: str) -> Job | None:
         with self._lock:
@@ -86,34 +115,48 @@ class JobQueue:
     def _work(self):
         while True:
             job = self._queue.get()
+            self._current = job
             job.status, job.stage = "running", "starting"
-            media.set_stage_callback(lambda stage, job=job: setattr(job, "stage", stage))
+            logger.info("job %s started: %s", job.id, job.operation)
+            media.set_stage_callback(lambda stage, job=job: self._set_stage(job, stage))
             try:
                 data, content_type = media.OPERATIONS[job.operation](
                     job.payload, allow_paths=job.allow_paths
                 )
                 job.content_type = content_type
                 if job.output_path:
-                    job.path = _save(data, content_type, job.output_path, f"{job.operation}-{job.id}")
+                    job.path = save_result(data, content_type, job.output_path, f"{job.operation}-{job.id}")
                 else:
                     job.data = data
                 job.status, job.stage = "done", "done"
+                logger.info(
+                    "job %s done in %.0fs: %s, %d bytes%s", job.id,
+                    time.monotonic() - job.created, content_type, len(data),
+                    f", saved to {job.path}" if job.path else "",
+                )
             except media.InvalidRequest as exc:
                 job.status, job.stage, job.error, job.invalid = "failed", "failed", str(exc), True
+                logger.warning("job %s rejected: %s", job.id, exc)
             except Exception as exc:  # noqa: BLE001 - reported to the caller
                 logger.exception("Job %s (%s) failed", job.id, job.operation)
                 job.status, job.stage = "failed", "failed"
                 job.error = f"{type(exc).__name__}: {exc}"
             finally:
+                self._current = None
                 media.set_stage_callback(None)
                 job.finished_at = time.monotonic()
                 job.done.set()
+
+    @staticmethod
+    def _set_stage(job: Job, stage: str) -> None:
+        job.stage = stage
+        logger.info("job %s stage: %s", job.id, stage)
 
 
 EXTENSIONS = {"image/png": ".png", "video/mp4": ".mp4", "audio/wav": ".wav"}
 
 
-def _save(data: bytes, content_type: str, output_path: Path, stem: str) -> Path:
+def save_result(data: bytes, content_type: str, output_path: Path, stem: str) -> Path:
     path = output_path
     if path.is_dir():
         path = path / f"{stem}{EXTENSIONS[content_type]}"

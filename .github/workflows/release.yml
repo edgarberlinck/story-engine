@@ -1,0 +1,58 @@
+name: Release
+
+# Every push to main publishes a new version (see scripts/release.py).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          brew install ffmpeg
+          python -m pip install -r requirements.txt flake8
+
+      - name: Lint and test
+        run: make check PYTHON=python
+
+      - name: Build models-ui
+        run: cargo build --release --locked --manifest-path dev/models-ui/Cargo.toml
+
+      - name: Package
+        id: package
+        run: |
+          version="$(python scripts/release.py next-version)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          python scripts/release.py package "$version" \
+            --models-ui dev/models-ui/target/release/models-ui --out dist
+          ls -l dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          gh release create "v$VERSION" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "Story Engine $VERSION" \
+            --generate-notes

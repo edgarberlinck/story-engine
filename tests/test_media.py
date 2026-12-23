@@ -250,5 +250,48 @@ class McpTests(unittest.TestCase):
             run(mcp_server.job("nope", wait_seconds=0))
 
 
+class McpServiceProxyTests(unittest.TestCase):
+    def setUp(self):
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{self.server.server_port}"
+        self.env = mock.patch.dict("os.environ", {"STORY_ENGINE_URL": url})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.server.shutdown()
+        self.server.server_close()
+
+    def test_sends_files_as_base64_and_saves_result_locally(self):
+        release = threading.Event()
+
+        def slow_image(*args, **kwargs):
+            release.wait(5)
+            return fake_image(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch("generators.image.image_from_references", side_effect=slow_image) as refs:
+            sheet = Path(tmp) / "joana.png"
+            sheet.write_bytes(base64.b64decode(png_base64()))
+            pending = run(mcp_server.scene(
+                "Joana waves", characters=[mcp_server.Character(name="Joana", image=str(sheet))],
+                output_path=tmp, wait_seconds=0,
+            ))
+            self.assertIn(pending["status"], {"queued", "running"})
+            release.set()
+            result = run(mcp_server.job(pending["job_id"], wait_seconds=5))
+            self.assertEqual(Path(result["path"]).read_bytes(), b"png")
+            self.assertEqual(Path(result["path"]).parent, Path(tmp).resolve())
+        self.assertEqual(len(refs.call_args.args[1]), 1)
+
+    def test_service_errors_become_tool_errors(self):
+        with self.assertRaisesRegex(ToolError, "reference and/or characters"):
+            run(mcp_server.scene("x"))
+        with mock.patch.dict("os.environ", {"STORY_ENGINE_URL": "http://127.0.0.1:9"}), \
+             self.assertRaisesRegex(ToolError, "story-engine start"):
+            run(mcp_server.voice("hi", "calm"))
+
+
 if __name__ == "__main__":
     unittest.main()

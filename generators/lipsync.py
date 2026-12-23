@@ -4,9 +4,9 @@ import os
 import subprocess
 from pathlib import Path
 
-from generators.common import ROOT, ffmpeg, isolated_python, local_model_path
+from generators.common import DATA_DIR, ROOT, ffmpeg, isolated_python, local_model_path
 
-SOURCE = ROOT / "vendor" / "LatentSync"
+SOURCE = DATA_DIR / "vendor" / "LatentSync"
 
 
 def lip_sync(video: Path, speech: Path, output: Path, *, seed: int = 42) -> Path:
@@ -19,7 +19,7 @@ def lip_sync(video: Path, speech: Path, output: Path, *, seed: int = 42) -> Path
     python = isolated_python(".venv-latentsync", "setup-latentsync-env")
     local_model_path("lip_sync", "latentsync_1_6")
     if not (SOURCE / "scripts" / "inference.py").is_file():
-        raise RuntimeError("LatentSync source is missing. Run `make setup-latentsync-env`.")
+        raise RuntimeError(f"LatentSync source is missing at {SOURCE}. Run `story-engine setup`.")
     # LatentSync shells out to `ffmpeg` without quoting paths.
     for path in (video, speech, output):
         if " " in str(path):

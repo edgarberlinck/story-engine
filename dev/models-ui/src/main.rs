@@ -86,8 +86,18 @@ fn human(bytes: u64) -> String {
     }
 }
 
+/// Where models and logs live: $STORY_ENGINE_HOME for an installed service,
+/// otherwise the code root (a checkout).
+fn data_dir(root: &Path) -> PathBuf {
+    match std::env::var("STORY_ENGINE_HOME") {
+        Ok(home) if !home.is_empty() => PathBuf::from(home),
+        _ => root.to_path_buf(),
+    }
+}
+
 fn parse_models_py(root: &Path) -> Vec<ModelItem> {
     let src = std::fs::read_to_string(root.join("models.py")).expect("cannot read models.py");
+    let data = data_dir(root);
 
     // Parse MODEL_PATHS
     let mut paths: HashMap<String, String> = HashMap::new();
@@ -110,7 +120,7 @@ fn parse_models_py(root: &Path) -> Vec<ModelItem> {
             .get(&mtype)
             .cloned()
             .unwrap_or_else(|| format!("models/{}", mtype));
-        let local_path = root.join(&base).join(&key);
+        let local_path = data.join(&base).join(&key);
         let size_str = c[4].to_string();
         let expected = parse_size(&size_str);
         let local = if local_path.exists() { dir_size(&local_path) } else { 0 };
@@ -420,7 +430,7 @@ impl App {
             speed_bps: 0.0,
             active_pid: Arc::new(Mutex::new(None)),
             cancelling: false,
-            log_dir: root.join("logs/models-ui"),
+            log_dir: data_dir(root).join("logs/models-ui"),
         }
     }
 

@@ -14,14 +14,27 @@ whoever asked**.
 | `video`     | MP4    | Cosmos 3 Nano (MLX), plus optional speech (Qwen3-TTS VoiceDesign) with lip sync (LatentSync 1.6) and ambient sound (Stable Audio Open) |
 | `voice`     | WAV    | Qwen3-TTS VoiceDesign |
 
-Exposed as an HTTP API (`make serve`, with a jobs API for long videos) and an
-MCP server (`make mcp`, also wired in `.github/mcp.json`). `make integrate`
-installs the agent skills from `.agents/skills/` (`story-engine-character`,
-`-scene`, `-video`, `-voice`) and registers the MCP server in Copilot CLI,
-Codex and Claude Code. See [docs/agent-api.md](docs/agent-api.md) for the
-contract, examples, client setup and limitations.
+Runs as a background service with an HTTP API (`http://127.0.0.1:8000`, with
+a jobs API for long videos) and an MCP server (`story-engine mcp`). The
+installer also adds the agent skills from `.agents/skills/`
+(`story-engine-character`, `-scene`, `-video`, `-voice`) and registers the MCP
+server in Copilot CLI and Codex. See [docs/agent-api.md](docs/agent-api.md) for
+the contract, examples, client setup and limitations.
 
-## Setup (Apple Silicon)
+## Install (macOS, Apple Silicon)
+
+```bash
+curl -fsSL https://github.com/edgarberlinck/story-engine/releases/latest/download/install.sh | bash
+story-engine models          # download the model weights
+story-engine status          # status | start | stop | restart | log [--watch] | update
+```
+
+The service starts at login. Everything lives in `~/.story-engine`; the
+operations log is `~/.story-engine/logs/story-engine.log`. Each push to `main`
+publishes a new release (semver, starting at 1.0.0) that `story-engine update`
+installs.
+
+## Development
 
 Requires Python 3.12+ for the main env, `python3.12` and `python3.10` for the
 isolated runtimes, `ffmpeg` on `PATH`, and a Hugging Face login for gated
@@ -44,7 +57,9 @@ run as subprocesses from their own virtualenvs.
 - `.agents/skills/`: skills for Copilot, Codex, Claude Code, opencode
 - `generators/`: model backends (`image`, `video`, `audio`, `lipsync`, `av`)
 - `models.py`: registry of the models in use (also read by `scripts/install.py` and `dev/models-ui`)
-- `scripts/`: installers, isolated-env setup and the Cosmos/LatentSync runners
+- `service/`: the `story-engine` CLI, launchd agent, environment setup, updates and agent integration
+- `scripts/`: model downloads, isolated-env wrappers, release packaging and the Cosmos/LatentSync runners
+- `install.sh`, `.github/workflows/release.yml`: installer and release pipeline
 
 ## License
 
