@@ -7,6 +7,7 @@ help:
 	@echo "make models [MODELS=...]   - Download all (or the listed) models"
 	@echo "make models-ui             - Interactive TUI to manage model downloads"
 	@echo "make setup-cosmos-mlx-env  - Isolated Cosmos 3 MLX runtime (video)"
+	@echo "make setup-drama-env       - Isolated Drama 3 MLX runtime (speech)"
 	@echo "make setup-latentsync-env  - Isolated LatentSync runtime (lip sync)"
 	@echo "make serve                 - Run the HTTP API on 127.0.0.1:8000"
 	@echo "make mcp                   - Run the MCP server on stdio"
@@ -22,7 +23,7 @@ install:
 	test -x $(PYTHON) || python3 -m venv .venv
 	$(PYTHON) -m pip install -r requirements.txt
 	$(PYTHON) scripts/install.py
-	$(MAKE) setup-cosmos-mlx-env setup-latentsync-env
+	$(MAKE) setup-cosmos-mlx-env setup-drama-env setup-latentsync-env
 
 .PHONY: models
 models:
@@ -33,11 +34,14 @@ models-ui:
 	@cargo build --release --manifest-path dev/models-ui/Cargo.toml
 	@./dev/models-ui/target/release/models-ui .
 
-# Cosmos 3 (MLX) and LatentSync pin dependencies that conflict with the main
-# environment, so each runs as a subprocess from its own virtualenv.
-.PHONY: setup-cosmos-mlx-env setup-latentsync-env
+# Cosmos 3 (MLX), Drama 3 (MLX) and LatentSync pin dependencies that conflict
+# with the main environment, so each runs as a subprocess from its own virtualenv.
+.PHONY: setup-cosmos-mlx-env setup-drama-env setup-latentsync-env
 setup-cosmos-mlx-env:
 	@python3.12 scripts/setup_cosmos_mlx_env.py
+
+setup-drama-env:
+	@python3.12 scripts/setup_drama_env.py
 
 setup-latentsync-env:
 	@python3 scripts/setup_latentsync_env.py

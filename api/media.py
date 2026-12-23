@@ -262,10 +262,10 @@ def generate_video(payload: dict, allow_paths: bool = False):
         if speech:
             from generators import audio
 
-            _stage("speaking (Qwen3-TTS)")
+            _stage("speaking (Qwen3-TTS voice + Drama 3)")
             speech_path = audio.speak(
                 speech["text"], speech["voice"], workdir / "speech.wav",
-                language=speech["language"],
+                language=speech["language"], seed=seed,
             )
             if speech["lip_sync"]:
                 from generators.lipsync import lip_sync
@@ -289,15 +289,21 @@ def generate_video(payload: dict, allow_paths: bool = False):
 
 
 def generate_voice(payload: dict, allow_paths: bool = False):
-    """Speech in a voice designed from a natural-language description."""
+    """Speech in a voice designed from a natural-language description.
+
+    ``text`` may carry inline delivery cues such as ``[sighs]`` or ``[laughs]``.
+    """
     text = required_text(payload, "text")
     voice = required_text(payload, "prompt")
     language = optional_text(payload, "language", "English")
+    seed = optional_int(payload, "seed", 42, 0, 2**32 - 1)
     from generators import audio
 
     with _workdir() as tmp:
-        _stage("speaking (Qwen3-TTS)")
-        output = audio.speak(text, voice, Path(tmp) / "voice.wav", language=language)
+        _stage("speaking (Qwen3-TTS voice + Drama 3)")
+        output = audio.speak(
+            text, voice, Path(tmp) / "voice.wav", language=language, seed=seed
+        )
         return output.read_bytes(), "audio/wav"
 
 

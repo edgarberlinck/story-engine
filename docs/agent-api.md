@@ -25,7 +25,7 @@ Joana. ...").
 | `character` | `prompt`, `name?`, `reference?`, `model?` (`flux_dev` \| `flux_klein`) | PNG multi-view character sheet. Without a reference, FLUX.1-dev (default). With one, FLUX.2 Klein keeps the identity of the referenced character. |
 | `scene` | `prompt`, `reference?`, `characters?`, `width?`, `height?` (256–2048, multiples of 16, default 1024), `seed?` | PNG composed by FLUX.2 Klein. Needs at least one image. |
 | `video` | `prompt`, `reference?`, `characters?`, `speech?`, `sound?`, `seed?` | MP4, 832x480. See below. |
-| `voice` | `text`, `prompt` (voice description), `language?` (default English) | WAV, Qwen3-TTS VoiceDesign |
+| `voice` | `text` (inline cues like `[sighs]` allowed), `prompt` (voice description), `language?` (default English), `seed?` | WAV: Qwen3-TTS VoiceDesign designs the voice, Fish Audio Drama 3 performs it (Qwen3-TTS alone if Drama 3 is not installed) |
 
 ### Video
 
@@ -143,7 +143,7 @@ Other clients, with `SE=~/.story-engine/bin/story-engine` (use the expanded abso
 
 | Step | Time | Peak memory |
 |------|------|-------------|
-| Voice (Qwen3-TTS) | ~10 s | small |
+| Voice (Qwen3-TTS design + Drama 3 4-bit) | ~30 s | ~26 GB |
 | Ambient sound, 4 s (Stable Audio Open, 100 steps) | ~1.5 min | moderate |
 | Scene / character with references (Klein, 4 steps) | ~10 s | moderate |
 | Character without reference (FLUX.1-dev, 30 steps) | minutes | large |
@@ -167,7 +167,7 @@ source, builds the environments and the model manager locally, into
 | Path | Content |
 |------|---------|
 | `app/<version>/`, `app/current` | Released source (with the compiled `bin/models-ui`); the last 2 versions are kept |
-| `.venv`, `.venv-cosmos-mlx`, `.venv-latentsync`, `vendor/` | Python runtimes and LatentSync sources, shared by versions |
+| `.venv`, `.venv-cosmos-mlx`, `.venv-drama`, `.venv-latentsync`, `vendor/` | Python runtimes and LatentSync sources, shared by versions |
 | `models/` | Model weights |
 | `logs/story-engine.log` | Operations log (requests, job stages, timings, model output), rotated at 20 MB |
 | `bin/story-engine` | The CLI, linked from `~/.local/bin/story-engine` |
@@ -201,6 +201,7 @@ to start a new line. To test the installer locally: `make package`, then
 ```bash
 make install                 # main env, weights, and both isolated runtimes
 make setup-cosmos-mlx-env    # .venv-cosmos-mlx (python3.12)
+make setup-drama-env         # .venv-drama (python3.12)
 make setup-latentsync-env    # .venv-latentsync (python3.10) + vendor/LatentSync
 ```
 

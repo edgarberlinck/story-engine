@@ -1,0 +1,4 @@
+# Isolated Apple Silicon MLX runtime for Fish Audio Drama 3 speech.
+mlx==0.33.0
+mlx-audio @ git+https://github.com/Blaizzy/mlx-audio.git@6e451db9e3816ab96111404d11585641b97b0f5d
+soundfile==0.13.1

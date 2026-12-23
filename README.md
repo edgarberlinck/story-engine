@@ -11,8 +11,8 @@ whoever asked**.
 |-------------|--------|--------|
 | `character` | PNG    | FLUX.1-dev (text only) or FLUX.2 Klein (with a reference image) |
 | `scene`     | PNG    | FLUX.2 Klein, conditioned on a scene reference and/or named character sheets |
-| `video`     | MP4    | Cosmos 3 Nano (MLX), plus optional speech (Qwen3-TTS VoiceDesign) with lip sync (LatentSync 1.6) and ambient sound (Stable Audio Open) |
-| `voice`     | WAV    | Qwen3-TTS VoiceDesign |
+| `video`     | MP4    | Cosmos 3 Nano (MLX), plus optional speech (Qwen3-TTS VoiceDesign + Fish Audio Drama 3) with lip sync (LatentSync 1.6) and ambient sound (Stable Audio Open) |
+| `voice`     | WAV    | Qwen3-TTS VoiceDesign designs the voice, Fish Audio Drama 3 performs it (inline cues like `[sighs]`) |
 
 Runs as a background service with an HTTP API (`http://127.0.0.1:8000`, with
 a jobs API for long videos) and an MCP server (`story-engine mcp`). The
@@ -72,8 +72,8 @@ make check          # lint + tests
 make package        # source tarball of HEAD to test install.sh locally
 ```
 
-Cosmos 3 (`.venv-cosmos-mlx`) and LatentSync (`.venv-latentsync`, source in
-`vendor/LatentSync`) pin dependencies that conflict with the main env, so they
+Cosmos 3 (`.venv-cosmos-mlx`), Drama 3 (`.venv-drama`) and LatentSync
+(`.venv-latentsync`, source in `vendor/LatentSync`) pin dependencies that conflict with the main env, so they
 run as subprocesses from their own virtualenvs.
 
 ## Layout

@@ -155,6 +155,49 @@ def slow_voice(release, data=b"wav"):
     return write
 
 
+class SpeechTests(unittest.TestCase):
+    def speak(self, runtime, drama_error=None):
+        from generators import audio
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "speech.wav"
+
+            def drama(command, check):
+                if drama_error:
+                    raise drama_error
+                Path(command[command.index("--output") + 1]).write_bytes(b"wav")
+
+            with mock.patch.object(audio, "_drama_runtime", return_value=runtime), \
+                 mock.patch.object(audio, "_design_voice", side_effect=lambda text, voice, out, lang: out) as design, \
+                 mock.patch("subprocess.run", side_effect=drama) as run:
+                result = audio.speak("[sighs] Tá foda, bicho.", "tired man", output,
+                                     language="Portuguese", seed=7)
+            return result, output, design, run
+
+    def test_drama_clones_the_designed_voice_and_keeps_cues(self):
+        result, output, design, run = self.speak((Path("python"), Path("drama")))
+        sample = design.call_args.args[0]
+        self.assertTrue(sample.startswith("Oi!"))
+        self.assertEqual(design.call_args.args[1:], ("tired man", output.with_name("speech-voice.wav"), "Portuguese"))
+        command = run.call_args.args[0]
+        for flag, value in (("--text", "[sighs] Tá foda, bicho."), ("--ref-text", sample), ("--seed", "7")):
+            self.assertEqual(command[command.index(flag) + 1], value)
+        self.assertEqual(result, output)
+
+    def test_without_drama_qwen_speaks_without_cues(self):
+        result, output, design, run = self.speak(None)
+        run.assert_not_called()
+        design.assert_called_once_with("Tá foda, bicho.", "tired man", output, "Portuguese")
+
+    def test_falls_back_to_qwen_when_drama_fails(self):
+        import subprocess
+
+        error = subprocess.CalledProcessError(1, "drama")
+        result, output, design, run = self.speak((Path("python"), Path("drama")), error)
+        self.assertEqual(design.call_args.args[:3], ("Tá foda, bicho.", "tired man", output))
+        self.assertEqual(result, output)
+
+
 class HttpTests(unittest.TestCase):
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

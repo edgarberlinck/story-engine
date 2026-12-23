@@ -252,11 +252,16 @@ async def voice(
     text: str,
     prompt: str,
     language: str = "English",
+    seed: int = 42,
     output_path: OutputPath = None,
     wait_seconds: WaitSeconds = DEFAULT_WAIT_SECONDS,
 ) -> dict:
-    """Speak ``text`` in a new voice designed from ``prompt`` (WAV)."""
-    payload = {"text": text, "prompt": prompt, "language": language}
+    """Speak ``text`` in a new voice designed from ``prompt`` (WAV).
+
+    ``text`` may carry inline delivery cues such as ``[sighs]``, ``[laughs]`` or
+    ``[whispers]`` where they should happen. Change ``seed`` for another take.
+    """
+    payload = {"text": text, "prompt": prompt, "language": language, "seed": seed}
     return await _submit("voice", payload, output_path, wait_seconds)
 
 

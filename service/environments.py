@@ -63,6 +63,12 @@ def setup_cosmos() -> None:
     )
 
 
+def setup_drama() -> None:
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        raise SystemExit("Drama 3 MLX requires an Apple Silicon Mac.")
+    ensure_env(DATA_DIR / ".venv-drama", find_python("3.12"), ROOT / "requirements-drama.txt")
+
+
 def setup_latentsync() -> None:
     source = DATA_DIR / "vendor" / "LatentSync"
     if not (source / ".git").is_dir():
@@ -93,4 +99,5 @@ def setup_latentsync() -> None:
 def setup_all() -> None:
     setup_main()
     setup_cosmos()
+    setup_drama()
     setup_latentsync()

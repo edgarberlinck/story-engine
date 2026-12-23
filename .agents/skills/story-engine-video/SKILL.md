@@ -12,7 +12,7 @@ Operation `video` returns an 832x480 MP4 with 2 s of motion animated by Cosmos 3
 | `prompt` | yes | Motion and action: "Joana waves and smiles, slow camera push-in" |
 | `reference` | one of these | Start frame. When given, `characters` is ignored |
 | `characters` | one of these | `{name, image}` sheets. A start frame is composed from them first |
-| `speech` | no | `{text, voice, language?="English", lip_sync?=true}`. `voice` describes the voice ("warm Brazilian woman in her 30s") |
+| `speech` | no | `{text, voice, language?="English", lip_sync?=true}`. `voice` describes the voice ("warm Brazilian woman in her 30s"); `text` may carry inline cues such as `[sighs]` |
 | `sound` | no | Ambient sound or effects mixed underneath ("busy cafe, cups clinking") |
 | `seed` | no | Reproducibility |
 
