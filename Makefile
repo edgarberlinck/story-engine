@@ -1,110 +1,71 @@
-# Makefile for Story Engine Project
+# Story Engine: local media generation for agents (HTTP API + MCP).
+PYTHON ?= .venv/bin/python
 
-# Default target
 .PHONY: help
 help:
-	@echo "Available commands:"
-	@echo "  make test     - Run all tests"
-	@echo "  make write    - Launch the app for writing (Writing tab is the default)"
-	@echo "  make watch    - Watch for test changes"
-	@echo "  make install  - Install dependencies and download models"
-	@echo "  make models   - Download models only"
-	@echo "  make models-ui - Interactive TUI to manage model downloads"
-	@echo "  make benchmark-image - Run image generation benchmark suite"
-	@echo "  make benchmark-video - Run image-to-video generation benchmark suite"
-	@echo "  make benchmark-face  - Run face recognition benchmark (writes report)"
-	@echo "  make benchmark-face-sdxl - Run face recognition benchmark with SDXL"
-	@echo "  make benchmark_fullbody_recognition - Run full body face recognition benchmark"
+	@echo "make install               - Create .venv, install dependencies, download models"
+	@echo "make models [MODELS=...]   - Download all (or the listed) models"
+	@echo "make models-ui             - Interactive TUI to manage model downloads"
+	@echo "make setup-cosmos-mlx-env  - Isolated Cosmos 3 MLX runtime (video)"
+	@echo "make setup-latentsync-env  - Isolated LatentSync runtime (lip sync)"
+	@echo "make serve                 - Run the HTTP API on 127.0.0.1:8000"
+	@echo "make mcp                   - Run the MCP server on stdio"
+	@echo "make integrate             - Install skills + register MCP in local agents"
+	@echo "make test                  - Run the tests"
+	@echo "make lint                  - Lint with Flake8"
+	@echo "make check                 - Lint and test"
+	@echo "make format                - Format with Black"
 
-# UI targets
-.PHONY: ui cli write
-ui:
-	@echo "Launching Story Engine UI..."
-	.venv/bin/python ui/main.py
-
-write:
-	@echo "Launching Story Engine — happy writing! (open a project; the Writing tab is first)"
-	.venv/bin/python ui/main.py
-
-cli:
-	@echo "Story Engine CLI"
-	.venv/bin/python cli/main.py --help
-
-# Test target
-.PHONY: test
-test:
-	@echo "Running tests..."
-	python -m unittest discover -s . -p "test_*.py" -v
-
-# Watch test target
-.PHONY: watch
-watch:
-	@echo "Watching for test changes..."
-	watchmedo shell-command --recursive --command='python -m unittest discover -s . -p "test_*.py" -v' .
-
-# Install dependencies and download models
 .PHONY: install
 install:
-	@echo "Installing dependencies..."
-	pip install -r requirements.txt
-	@echo "Downloading models..."
-	python scripts/install.py
+	test -x $(PYTHON) || python3 -m venv .venv
+	$(PYTHON) -m pip install -r requirements.txt
+	$(PYTHON) scripts/install.py
+	$(MAKE) setup-cosmos-mlx-env setup-latentsync-env
 
-# Download models only
 .PHONY: models
 models:
-	@echo "Downloading models..."
-	python scripts/install.py
+	$(PYTHON) scripts/install.py $(MODELS)
 
-# Interactive model download manager (Rust TUI)
 .PHONY: models-ui
 models-ui:
 	@cargo build --release --manifest-path dev/models-ui/Cargo.toml
 	@./dev/models-ui/target/release/models-ui .
 
-# Run the image generation benchmark suite
-.PHONY: benchmark-image
-benchmark-image:
-	@echo "Running image generation benchmark..."
-	python generators/benchmark_image_generator.py
+# Cosmos 3 (MLX) and LatentSync pin dependencies that conflict with the main
+# environment, so each runs as a subprocess from its own virtualenv.
+.PHONY: setup-cosmos-mlx-env setup-latentsync-env
+setup-cosmos-mlx-env:
+	@python3.12 scripts/setup_cosmos_mlx_env.py
 
-# Run the image-to-video generation benchmark suite
-.PHONY: benchmark-video
-benchmark-video:
-	@echo "Running image-to-video generation benchmark..."
-	python generators/benchmark_video_generator.py
+setup-latentsync-env:
+	@python3 scripts/setup_latentsync_env.py
 
-	@echo "=== Benchmark Complete ==="
-# Run the face recognition benchmark suite
-.PHONY: benchmark-face
-benchmark-face:
-	@echo "Running face recognition benchmark..."
-	python generators/benchmark_face_recognition.py
+.PHONY: serve mcp
+serve:
+	$(PYTHON) -m api.server
 
-# Run the face recognition benchmark suite with SDXL
-.PHONY: benchmark-face-sdxl
-benchmark-face-sdxl:
-	@echo "Running face recognition benchmark (SDXL)..."
-	python generators/benchmark_face_recognition_sdxl.py
+mcp:
+	$(PYTHON) scripts/run_agent_mcp.py
 
-# Run the full body face recognition benchmark suite
-.PHONY: benchmark_fullbody_recognition
-benchmark_fullbody_recognition:
-	@echo "Running full body face recognition benchmark..."
-	python generators/benchmark_fullbody_recognition.py
+.PHONY: integrate
+integrate:
+	$(PYTHON) scripts/integrate.py
 
-# Clean build artifacts
-.PHONY: clean
-clean:
-	find . -type f -name "*.pyc" -delete
-	find . -type d -name "__pycache__" -delete
-	rm -f story_engine.db
+.PHONY: test
+test:
+	$(PYTHON) -m unittest discover -s tests -t . -v
 
-# Format code
+.PHONY: lint check
+lint:
+	$(PYTHON) -m flake8 --max-line-length 120 api generators scripts tests models.py
+
+check: lint test
+
 .PHONY: format
 format:
-	black .
+	black api generators scripts tests models.py
 
-# All checks
-.PHONY: check
-check: test
+.PHONY: clean
+clean:
+	find . -type d -name "__pycache__" -not -path "./.venv*" -prune -exec rm -rf {} +

@@ -1,0 +1,26 @@
+# Isolated Python 3.10 runtime for LatentSync 1.6 lip sync (.venv-latentsync).
+# Based on the Apple Silicon fork's requirements-mps.txt, minus training-only
+# packages (mediapipe has no wheel for this platform).
+torch==2.5.1
+torchvision==0.20.1
+diffusers==0.32.2
+transformers==4.48.0
+huggingface-hub==0.30.2
+accelerate==0.26.1
+eva-decord==0.6.1
+einops==0.7.0
+omegaconf==2.3.0
+opencv-python==4.9.0.80
+python_speech_features==0.6
+librosa==0.10.1
+scenedetect==0.6.1
+ffmpeg-python==0.2.0
+imageio==2.31.1
+imageio-ffmpeg==0.5.1
+face-alignment==1.4.1
+numpy==1.26.4
+kornia==0.8.0
+Cython
+insightface==0.7.3
+onnxruntime
+DeepCache==0.1.1

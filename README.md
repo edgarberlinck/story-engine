@@ -2,176 +2,50 @@
 
 ![License](https://img.shields.io/badge/license-CC%20BY--NC%204.0-blue.svg)
 
-## Overview
+Local media generation for other models and agents. Ask for a character sheet,
+a scene, a video or a voice, pass a prompt plus reference images, and get the
+file back. There are no projects or stored state: **generate it, hand it to
+whoever asked**.
 
-**Story Engine** is an ML-driven pipeline for producing **immersive audiobooks** from a
-descriptive markup language. Authors write stories using XML-like tags or bracket shorthand,
-and the pipeline generates per-character isolated audio, background beds, and a mixed final
-scene — all orchestrated from a desktop UI or CLI. Video generation has been removed; the
-focus is purely on high-quality, consistent audio production.
+| Operation   | Output | Models |
+|-------------|--------|--------|
+| `character` | PNG    | FLUX.1-dev (text only) or FLUX.2 Klein (with a reference image) |
+| `scene`     | PNG    | FLUX.2 Klein, conditioned on a scene reference and/or named character sheets |
+| `video`     | MP4    | Cosmos 3 Nano (MLX), plus optional speech (Qwen3-TTS VoiceDesign) with lip sync (LatentSync 1.6) and ambient sound (Stable Audio Open) |
+| `voice`     | WAV    | Qwen3-TTS VoiceDesign |
 
-Story data is persisted in a lightweight SQLite database. Every scene, character, and
-voice assignment is tracked, making it easy to preview, edit, accept, and finalize audio
-productions with full reproducibility.
+Exposed as an HTTP API (`make serve`, with a jobs API for long videos) and an
+MCP server (`make mcp`, also wired in `.github/mcp.json`). `make integrate`
+installs the agent skills from `.agents/skills/` (`story-engine-character`,
+`-scene`, `-video`, `-voice`) and registers the MCP server in Copilot CLI,
+Codex and Claude Code. See [docs/agent-api.md](docs/agent-api.md) for the
+contract, examples, client setup and limitations.
 
-## Features
+## Setup (Apple Silicon)
 
-- **Text-to-audio markup** — write stories with `<scene>`, `<character>`, `<sound>`, and
-  `<music>` tags (or bracket shorthand). The parser is tolerant and mixes notation styles.
-- **Per-character voice assignment** — each character has a persistent voice profile
-  (`voice_path`, `voice_prompt`) for consistent timbre across all fragments.
-- **Background beds** — generate `<sound>` effects with Stable Audio Open and `<music>` beds with MusicGen;
-  dialogue is ducked under the bed automatically.
-- **Per-fragment preview** — listen to any fragment in isolation (character or background);
-  accept fragments to pre-generate and cache their WAV files.
-- **Accept & pre-generate** — mark fragments as accepted; the system generates and caches
-  their audio. Accepted fragments are visually indicated and persist across sessions.
-- **Finalize scene** — stitch all pre-generated fragments into one mixed piece with proper
-  gaps, speaker-change silences, and bed ducking. The final mix is saved as
-  `scene_final.wav` and can be played from the UI.
-- **Voice drift prevention** — a per-character voice resolver pins one stable voice per
-  character (designed voice from `voice_prompt` if set, otherwise a preset pinned once),
-  so timbre never drifts between fragments.
-- **Multitrack timeline view** — Audacity-style track lanes with waveforms, mute/solo,
-  volume sliders, drag-to-retime, and zoom. Honors per-segment start offsets.
-- **Project management** — create, list, search, and update projects and scenes via UI or CLI.
-- **CLI** — Typer-based interface for all project/character/scene operations.
-
-## Getting Started
-
-### 1. Install dependencies and download models
+Requires Python 3.12+ for the main env, `python3.12` and `python3.10` for the
+isolated runtimes, `ffmpeg` on `PATH`, and a Hugging Face login for gated
+models (FLUX.1-dev, Stable Audio Open).
 
 ```bash
-make install
+make install        # .venv + requirements + model weights + isolated envs
+make models-ui      # optional: TUI to inspect/download/delete model weights
+make test
 ```
 
-Download models selectively:
+Cosmos 3 (`.venv-cosmos-mlx`) and LatentSync (`.venv-latentsync`, source in
+`vendor/LatentSync`) pin dependencies that conflict with the main env, so they
+run as subprocesses from their own virtualenvs.
 
-```bash
-make models
-```
+## Layout
 
-Or use the interactive Rust TUI model manager:
+- `api/media.py`: request validation and orchestration for the four operations
+- `api/server.py`, `api/mcp_server.py`, `api/jobs.py`: HTTP and MCP surfaces over a shared job queue
+- `.agents/skills/`: skills for Copilot, Codex, Claude Code, opencode
+- `generators/`: model backends (`image`, `video`, `audio`, `lipsync`, `av`)
+- `models.py`: registry of the models in use (also read by `scripts/install.py` and `dev/models-ui`)
+- `scripts/`: installers, isolated-env setup and the Cosmos/LatentSync runners
 
-```bash
-make models-ui
-```
+## License
 
-Sound effects use [Stable Audio Open 1.0](https://huggingface.co/stabilityai/stable-audio-open-1.0),
-a model intended for sound effects and environmental audio rather than music.
-Accept its model license on Hugging Face and run `hf auth login` before downloading.
-Review the model's license for your intended use; it is not the Diffusers code license.
-The installer stores it in `models/sound_effects/stable_audio_open`.
-Effects support durations up to 47 seconds; CPU/MPS use float32 and CUDA uses float16.
-The generator downmixes its 44.1 kHz stereo output to mono for the existing audio workflow.
-Old MusicGen effect caches are not reused; music caches are preserved.
-
-### 2. Launch the app
-
-```bash
-make ui     # Desktop UI (PySide6)
-make cli    # CLI help
-```
-
-## Quick start: your first audiobook
-
-Write a story using the markup language. Here's a minimal example:
-
-```xml
-<scene>
-  <character name="narrator" tone="neutral">
-    Once upon a time...
-  </character>
-  <character name="maestro" tone="confident">
-    The orchestra tuned up.
-  </character>
-  <sound preset="orchestra warm"/>
-  <music prompt="soft strings"/>
-</scene>
-```
-
-Or using bracket shorthand:
-
-```text
-[narrator] Once upon a time...
-[maestro] The orchestra tuned up.
-[sound preset=orchestra warm]
-[music prompt=soft strings]
-```
-
-Open the UI, create a new project, paste the markup, and click **Generate Scene** to
-render the audio. Then use the scene editor to preview fragments, accept them, and
-**Finalize Scene** to produce the final mixed audio.
-
-## Project structure
-
-```
-.
-├── Makefile              # Automation (test, install, UI/CLI)
-├── models.py             # Model registries and config helpers
-├── requirements.txt
-├── core/                 # Project/scene/character managers (UI-facing logic)
-├── services/database/    # SQLite-backed services (projects, scenes, characters)
-├── generators/           # Audio generation engines (Stable Audio Open, MusicGen, Qwen3-TTS)
-├── utils/                # Shared helpers (model metrics, paths)
-├── workers/              # Background task infrastructure
-├── ui/                   # PySide6 desktop application
-├── cli/                  # Typer CLI
-├── scripts/install.py    # Model installation & verification
-├── tests/                # Unit tests (cli, core, services, workers)
-├── docs/                 # Human + LLM documentation
-│   └── llm/              # Audiobook specification and API docs
-├── outputs/              # Generated content (scenes, audio, waveforms)
-├── models/               # Downloaded model weights
-├── story_engine.db       # SQLite database (created at runtime)
-└── README.md             # This file
-```
-
-## Model registries
-
-`models.py` centralizes every model used by the project:
-
-| Category | Models |
-|---|---|
-| **Text-to-audio** | Qwen3-TTS (`qwen3_tts`) |
-| **Sound effects** | Stable Audio Open 1.0 (`stable_audio_open`) |
-| **Background music** | MusicGen medium (`musicgen_medium`) |
-| **Text generation** | Phi-3 Mini (`phi3_mini`), Gemma 2B (`gemma_2b`) |
-
-All audio generation runs locally (MLX on Apple Silicon) or via CPU fallback. No video
-models are included.
-
-## Automation commands
-
-| Command | Description |
-|---|---|
-| `make install` | Install dependencies and download models |
-| `make models` | Download models only |
-| `make models-ui` | Interactive Rust TUI for model downloads |
-| `make ui` | Launch the desktop UI |
-| `make cli` | Show CLI help |
-| `make test` | Run all unit tests |
-| `make watch` | Re-run tests on file changes |
-| `make format` | Format code with Black |
-| `make lint` | Lint code with Flake8 |
-| `make check` | Run lint + test |
-| `make clean` | Remove build artifacts and `story_engine.db` |
-
-## Documentation
-
-- `docs/humans/` — user guides (e.g. `project-service.md`)
-- `docs/llm/` — technical specifications for API integration, including the full
-  audiobook markup specification (`audiobook-specification.md`)
-- `ROADMAP.md` — phase-by-phase development status
-
-## Troubleshooting
-
-- **Hugging Face auth errors**: run `huggingface-cli login` and confirm your account has
-  access to the gated model repositories.
-- **Large downloads timing out**: large models may require a stable connection;
-  `scripts/install.py` retries and adapts concurrency to network speed.
-- **No audio output**: ensure at least one `<sound>` or `<music>` tag (or bracketted
-  equivalent) is present in your scene, or the scene will render as pure narration.
-- **Voice sounds different between fragments**: this was a known issue (per-fragment voice
-  derivation) and is now fixed by the per-character voice resolver — each character’s
-  timbre is pinned once and reused across all segments.
+[CC BY-NC 4.0](LICENSE.md). Model weights keep their own licenses.

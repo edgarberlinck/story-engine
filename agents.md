@@ -1,67 +1,40 @@
 # Story Engine - Agent Documentation
 
-## Project Structure Overview
+Story Engine is a stateless, local media-generation service for other models
+and agents. Every request carries a prompt plus optional reference images and
+returns the generated file. There are no projects, database or saved state.
 
-This project follows a modular architecture that organizes code into distinct functional areas:
+## Structure
 
-### Core Directories:
-- `services/database/` - Database connectivity and project management services
-- `infrastructure/database/` - Database connection infrastructure
-- `models/` - Data models and definitions
-- `utils/` - Utility functions and helpers
-- `generators/` - Generation components (image, text, etc.)
-- `scripts/` - Supporting scripts
-- `docs/` - Documentation files for humans and LLMs
+- `api/media.py`: the contract. Validates payloads and orchestrates
+  `generate_character`, `generate_scene`, `generate_video` and `generate_voice`.
+- `api/jobs.py`: single-worker job queue shared by both surfaces (status, stage, result).
+- `api/server.py`: HTTP API (`POST /<op>` sync, `POST /jobs/<op>` + `GET /jobs/<id>[/result]`, `GET /health`; base64 images only).
+- `api/mcp_server.py`: MCP tools with the same contract (also accepts absolute
+  file paths and `output_path`; long calls return a job id polled with the `job` tool).
+  Launched by `scripts/run_agent_mcp.py`, which keeps stdout clean for the protocol.
+- `.agents/skills/`: skills for agents (character, scene, video, voice);
+  `scripts/integrate.py` (`make integrate`) installs them and registers the MCP server.
+- `generators/`: model backends. `image.py` (FLUX.1-dev, FLUX.2 Klein),
+  `video.py` (Cosmos 3 Nano via `.venv-cosmos-mlx`), `audio.py` (Qwen3-TTS
+  VoiceDesign, Stable Audio Open), `lipsync.py` (LatentSync 1.6 via
+  `.venv-latentsync`), `av.py` (ffmpeg muxing/mixing).
+- `models.py`: registry of the models in use. Its layout is parsed by the Rust
+  TUI in `dev/models-ui` and by `scripts/install.py`; keep the format.
+- `docs/agent-api.md`: contract, examples and limitations.
 
-## Testing Approach 
+## Rules
 
-### Automated Testing:
-- All code changes must pass unit tests before being committed
-- Tests are run via `make test` command in the Makefile
-- Tests cover all core functionality including project service operations
+- Models load per request and are released afterwards; never keep global pipelines.
+- Generators import heavy libraries lazily so the API and tests start fast.
+- Only models actually used by an operation belong in `models.py`.
+- Report progress inside operations with `media._stage(...)`; keep skills in sync with the contract.
 
-### Quality Assurance:
-- The Makefile includes comprehensive commands for testing, linting, and formatting
-- Running `make test` ensures all existing tests pass without errors
-- Continuous integration can be enabled from this base structure
+## Commands
 
-## Makefile Commands
-
-The project includes a Makefile with the following key commands:
-
-### Basic Testing:
-- `make test` - Run all unit tests in the project
-- `make watch` - Watch for code changes and automatically re-run tests
-
-### Development Tools:
-- `make install` - Install project dependencies
-- `make clean` - Clean build artifacts and temporary files  
-- `make format` - Format code with Black
-- `make lint` - Lint code with Flake8
-- `make check` - Run both linting and testing
-
-## Project Service Implementation
-
-The project service provides complete CRUD functionality:
-
-### Features:
-- Create projects with unique identifiers
-- Update existing project information  
-- Retrieve individual projects by ID
-- List all projects in chronological order
-- Search projects by name or description
-
-### Database:
-- Uses SQLite for persistence (no external dependencies)
-- Data stored in `story_engine.db` file
-- All project data includes id, name, description, and timestamps
-
-## Documentation
-
-Comprehensive documentation is available in the `docs/` directory:
-
-### For Humans:
-- `docs/humans/project-service.md` - Complete user guide with usage examples
-
-### For LLMs:
-- `docs/llm/project-service.md` - Technical specification for API integration
+- `make test`: unit tests (generators are mocked; ffmpeg muxing runs for real)
+- `make serve` / `make mcp`: run the HTTP API / MCP server
+- `make integrate`: install skills and register the MCP server in local agents
+- `make check`: lint and tests
+- `make models`, `make models-ui`: download or manage weights
+- `make setup-cosmos-mlx-env`, `make setup-latentsync-env`: isolated runtimes

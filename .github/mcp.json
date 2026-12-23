@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "story-engine": {
+      "type": "local",
+      "command": ".venv/bin/python",
+      "args": ["scripts/run_agent_mcp.py"],
+      "tools": ["*"]
+    }
+  }
+}
