@@ -11,7 +11,7 @@ help:
 	@echo "make serve                 - Run the HTTP API on 127.0.0.1:8000"
 	@echo "make mcp                   - Run the MCP server on stdio"
 	@echo "make integrate             - Install skills + register MCP in local agents"
-	@echo "make package [VERSION=x]   - Build the release tarball into dist/"
+	@echo "make package               - Source tarball of HEAD in dist/ (test install.sh)"
 	@echo "make test                  - Run the tests"
 	@echo "make lint                  - Lint with Flake8"
 	@echo "make check                 - Lint and test"
@@ -55,9 +55,9 @@ integrate:
 
 .PHONY: package
 package:
-	cargo build --release --manifest-path dev/models-ui/Cargo.toml
-	$(PYTHON) scripts/release.py package $(or $(VERSION),$(shell $(PYTHON) scripts/release.py next-version)) \
-		--models-ui dev/models-ui/target/release/models-ui --out dist
+	@mkdir -p dist
+	git archive --format=tar.gz --prefix=story-engine/ -o dist/story-engine-src.tar.gz HEAD
+	@echo "STORY_ENGINE_TARBALL=$$PWD/dist/story-engine-src.tar.gz STORY_ENGINE_VERSION=0.0.0-local ./install.sh"
 
 .PHONY: test
 test:

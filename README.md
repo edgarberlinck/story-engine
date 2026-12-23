@@ -23,16 +23,40 @@ the contract, examples, client setup and limitations.
 
 ## Install (macOS, Apple Silicon)
 
+Video runs on MLX and lip sync on MPS, so Story Engine needs an Apple Silicon
+Mac. You also need [Homebrew](https://brew.sh); the installer adds `ffmpeg`,
+`python@3.12`, `python@3.10` and `rust` if they are missing.
+
 ```bash
 curl -fsSL https://github.com/edgarberlinck/story-engine/releases/latest/download/install.sh | bash
-story-engine models          # download the model weights
-story-engine status          # status | start | stop | restart | log [--watch] | update
+hf auth login                # optional: gated models (FLUX.1-dev, Stable Audio Open)
+story-engine models          # download the model weights (~140 GB for all)
 ```
 
-The service starts at login. Everything lives in `~/.story-engine`; the
-operations log is `~/.story-engine/logs/story-engine.log`. Each push to `main`
-publishes a new release (semver, starting at 1.0.0) that `story-engine update`
-installs.
+The installer downloads the source of the latest release, creates the Python
+environments and compiles the model manager on your machine. Then it starts
+the service and registers it to start at every login. It also installs the
+agent skills and registers the MCP server in Copilot CLI and Codex.
+Everything lives in `~/.story-engine`, and the CLI is linked as
+`~/.local/bin/story-engine`.
+
+| Command | Does |
+|---------|------|
+| `story-engine status` | Service state, API health, running job and its stage, queue |
+| `story-engine start` / `stop` / `restart` | Control the service; `stop`/`restart` wait for no running job unless `--force` |
+| `story-engine log [-n N] [--watch]` | Operations log: requests, job stages and timings, model output |
+| `story-engine models [--list]` | Manage and download model weights (TUI) |
+| `story-engine update [--check]` | Install the newest release from GitHub |
+| `story-engine mcp` | MCP server on stdio (what agents run) |
+| `story-engine uninstall` | Remove the service and agent integration; keeps `~/.story-engine` |
+
+### Releases
+
+Every push to `main` that passes lint, tests and the Rust build becomes a
+release tagged `v<version>` (semver). `VERSION` holds the base: the first
+release is `1.0.0`, later pushes bump the patch (`1.0.1`, `1.0.2`, ...), and
+raising `VERSION` (e.g. to `1.1.0`) starts a new line. Releases carry no
+binaries; `install.sh` and `story-engine update` build from the tagged source.
 
 ## Development
 
@@ -43,7 +67,9 @@ models (FLUX.1-dev, Stable Audio Open).
 ```bash
 make install        # .venv + requirements + model weights + isolated envs
 make models-ui      # optional: TUI to inspect/download/delete model weights
-make test
+make serve          # or: make mcp (models run in-process)
+make check          # lint + tests
+make package        # source tarball of HEAD to test install.sh locally
 ```
 
 Cosmos 3 (`.venv-cosmos-mlx`) and LatentSync (`.venv-latentsync`, source in
@@ -58,7 +84,7 @@ run as subprocesses from their own virtualenvs.
 - `generators/`: model backends (`image`, `video`, `audio`, `lipsync`, `av`)
 - `models.py`: registry of the models in use (also read by `scripts/install.py` and `dev/models-ui`)
 - `service/`: the `story-engine` CLI, launchd agent, environment setup, updates and agent integration
-- `scripts/`: model downloads, isolated-env wrappers, release packaging and the Cosmos/LatentSync runners
+- `scripts/`: model downloads, isolated-env wrappers, release versioning and the Cosmos/LatentSync runners
 - `install.sh`, `.github/workflows/release.yml`: installer and release pipeline
 
 ## License

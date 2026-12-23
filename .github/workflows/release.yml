@@ -1,6 +1,7 @@
 name: Release
 
-# Every push to main publishes a new version (see scripts/release.py).
+# Every push to main that passes the checks is released as tag v<version>
+# (see scripts/release.py). Installs build from that tagged source.
 on:
   push:
     branches: [main]
@@ -38,21 +39,12 @@ jobs:
       - name: Build models-ui
         run: cargo build --release --locked --manifest-path dev/models-ui/Cargo.toml
 
-      - name: Package
-        id: package
-        run: |
-          version="$(python scripts/release.py next-version)"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          python scripts/release.py package "$version" \
-            --models-ui dev/models-ui/target/release/models-ui --out dist
-          ls -l dist
-
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.package.outputs.version }}
         run: |
-          gh release create "v$VERSION" dist/* \
+          version="$(python scripts/release.py next-version)"
+          gh release create "v$version" install.sh \
             --target "$GITHUB_SHA" \
-            --title "Story Engine $VERSION" \
+            --title "Story Engine $version" \
             --generate-notes

@@ -1,7 +1,9 @@
-"""Release helpers used by CI: compute the next version and build the tarball.
+"""Compute the next release version (used by CI on every push to main).
 
     python scripts/release.py next-version          # prints e.g. 1.0.3
-    python scripts/release.py package 1.0.3 [--models-ui PATH] [--out dist]
+
+A release is just the tag ``v<version>``: install.sh and `story-engine update`
+download the tagged source and build it locally.
 
 Versioning: VERSION holds the base version. While no tag at or above it
 exists, the base is released as is; after that every push to main bumps the
@@ -9,20 +11,11 @@ patch of the latest tag. Raise VERSION to start a new minor or major line.
 """
 
 import argparse
-import hashlib
 import re
-import shutil
 import subprocess
-import tarfile
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PACKAGE = [
-    "api", "generators", "service", "scripts", "docs", ".agents",
-    "models.py", "requirements.txt", "requirements-cosmos-mlx.txt",
-    "requirements-latentsync.txt", "README.md", "LICENSE.md", "install.sh",
-]
 SEMVER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 
 
@@ -49,48 +42,13 @@ def git_tags() -> list[str]:
     return output.split()
 
 
-def _ignored(directory: str, names: list[str]) -> set[str]:
-    return {name for name in names if name in ("__pycache__", ".DS_Store") or name.endswith(".pyc")}
-
-
-def package(version: str, out: Path, models_ui: Path | None) -> Path:
-    out.mkdir(parents=True, exist_ok=True)
-    name = f"story-engine-{version}"
-    tarball = out / f"{name}-macos-arm64.tar.gz"
-    with tempfile.TemporaryDirectory() as tmp:
-        stage = Path(tmp) / name
-        stage.mkdir()
-        for item in PACKAGE:
-            source = ROOT / item
-            if source.is_dir():
-                shutil.copytree(source, stage / item, ignore=_ignored, symlinks=True)
-            else:
-                shutil.copy2(source, stage / item)
-        (stage / "VERSION").write_text(version + "\n")
-        if models_ui:
-            (stage / "bin").mkdir()
-            shutil.copy2(models_ui, stage / "bin" / "models-ui")
-        with tarfile.open(tarball, "w:gz") as archive:
-            archive.add(stage, arcname=name)
-    digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
-    (out / f"{tarball.name}.sha256").write_text(f"{digest}  {tarball.name}\n")
-    shutil.copy2(ROOT / "install.sh", out / "install.sh")
-    return tarball
-
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("next-version")
-    pack = sub.add_parser("package")
-    pack.add_argument("version")
-    pack.add_argument("--out", type=Path, default=ROOT / "dist")
-    pack.add_argument("--models-ui", type=Path, help="Built models-ui binary to include")
-    args = parser.parse_args()
-    if args.command == "next-version":
-        print(next_version((ROOT / "VERSION").read_text(), git_tags()))
-    else:
-        print(package(args.version, args.out, args.models_ui))
+    parser.parse_args()
+    print(next_version((ROOT / "VERSION").read_text(), git_tags()))
 
 
 if __name__ == "__main__":

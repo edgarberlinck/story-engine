@@ -160,12 +160,13 @@ story-engine models    # download the weights (TUI; `hf auth login` first for ga
 ```
 
 The installer needs macOS on Apple Silicon and Homebrew (it installs `ffmpeg`,
-`python@3.12` and `python@3.10` if missing). It installs into
+`python@3.12`, `python@3.10` and `rust` if missing). It installs the tagged
+source, builds the environments and the model manager locally, into
 `~/.story-engine` (`STORY_ENGINE_HOME`):
 
 | Path | Content |
 |------|---------|
-| `app/<version>/`, `app/current` | Released code; the last 2 versions are kept |
+| `app/<version>/`, `app/current` | Released source (with the compiled `bin/models-ui`); the last 2 versions are kept |
 | `.venv`, `.venv-cosmos-mlx`, `.venv-latentsync`, `vendor/` | Python runtimes and LatentSync sources, shared by versions |
 | `models/` | Model weights |
 | `logs/story-engine.log` | Operations log (requests, job stages, timings, model output), rotated at 20 MB |
@@ -186,13 +187,14 @@ that starts at login and restarts if it crashes.
 
 ### Releases
 
-Every push to `main` runs `.github/workflows/release.yml`: lint and tests, the
-`models-ui` build, then a GitHub release `v<version>` with
-`story-engine-<version>-macos-arm64.tar.gz`, its `.sha256` and `install.sh`.
+Every push to `main` runs `.github/workflows/release.yml`: lint, tests and a
+`models-ui` build check, then a GitHub release `v<version>` of that commit with
+`install.sh` attached. There are no binaries: installs and updates download the
+tag's source archive and build locally.
 `VERSION` holds the base version: the first release is `1.0.0`, and each later
 push bumps the patch (`1.0.1`, `1.0.2`, ...). Raise `VERSION` (e.g. to `1.1.0`)
-to start a new line. `make package VERSION=x` builds the same tarball locally;
-`STORY_ENGINE_TARBALL=dist/<tarball> ./install.sh` installs it.
+to start a new line. To test the installer locally: `make package`, then
+`STORY_ENGINE_TARBALL=$PWD/dist/story-engine-src.tar.gz STORY_ENGINE_VERSION=0.0.0-local ./install.sh`.
 
 ### From a checkout
 
