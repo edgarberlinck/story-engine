@@ -339,7 +339,7 @@ def build_models_ui() -> Path:
     )
     if cargo is None:
         fail("Rust is required to build the model manager: brew install rust")
-    print("Building the model manager (models-ui)")
+    print("Building the model manager (models-ui)", flush=True)
     # A shared target dir makes rebuilds after updates incremental.
     target = HOME / ".cache" / "models-ui-target" if installed() else ROOT / "dev" / "models-ui" / "target"
     subprocess.run(
@@ -454,7 +454,7 @@ def cmd_update(args) -> None:
     if busy and not args.force:
         fail(f"busy ({busy}). Try again later or use --force.")
 
-    print(f"Updating Story Engine {current} -> {latest}")
+    print(f"Updating Story Engine {current} -> {latest}", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         tarball = Path(tmp) / f"story-engine-{latest}.tar.gz"
         try:
