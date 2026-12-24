@@ -24,7 +24,7 @@ Joana. ...").
 |-----------|--------|---------|
 | `character` | `prompt`, `name?`, `reference?`, `seed?` | PNG multi-view character sheet (FLUX.2 Klein). With a reference, the identity of the referenced character is kept. |
 | `scene` | `prompt`, `reference?`, `characters?`, `width?`, `height?` (256–2048, multiples of 16, default 1024), `seed?` | PNG composed by FLUX.2 Klein. Needs at least one image. |
-| `video` | `prompt` + `duration?` or `shots`, `reference?`, `end_reference?`, `characters?`, `speech?`, `music?`, `seed?` | MP4, 768x448, 24 fps, with sound. See below. |
+| `video` | `prompt` + `duration?` or `shots`, `reference?`, `end_reference?`, `characters?`, `speech?`, `music?`, `upscale?`, `seed?` | MP4, 768x448 (1312x768 with `upscale`), 24 fps, with sound. See below. |
 | `voice` | `text` (inline cues like `[sighs]` allowed), `prompt` (voice description), `language?` (default English), `seed?` | WAV: Qwen3-TTS VoiceDesign designs the voice, Fish Audio Drama 3 performs it (Qwen3-TTS alone if Drama 3 is not installed) |
 | `sound` | `prompt`, `music?` (default false), `duration?` (music only, 1–120 s), `preset?` (effects only, e.g. `v2/en_speaker_6`), `seed?` | WAV from Suno Bark. With `music`, instrumental music (vocals removed with demucs), looped to `duration`. Otherwise a short sound or non-verbal effect (`[laughs]`, `[sighs]`, `[gasps]`, short exclamations), up to ~13 s. |
 
@@ -53,6 +53,10 @@ ambience, and speech for dialogue written in quotes in the prompt, in any langua
 4. **Music** (optional): a description of a music bed ("playful jazzy office
    comedy music"). Bark composes it, demucs removes its vocals, it is looped to
    the video length and ducked under the dialogue.
+5. **Upscale** (optional, `"upscale": true`): each shot is re-drawn at
+   1312x768 before the shots are joined (SOLRICKS MiniMax-H3 upscaler: a 3D
+   latent upscaler, then 3 H3 steps with its refiner LoRA, keeping the shot's
+   audio). Sharper lines and details; adds about 4 min per second of video.
 
 Length and quality: one H3 shot lasts at most 15 s; a request at most 60 s. Longer
 videos are made by chaining requests (pass the last frame of one as the
@@ -162,6 +166,7 @@ Other clients, with `SE=~/.story-engine/bin/story-engine` (use the expanded abso
 | Voice (Qwen3-TTS design + Drama 3 4-bit) | ~30 s | ~26 GB |
 | Scene / character (Klein, 4 steps) | ~10-15 s | moderate |
 | Video (MiniMax-H3 int8 + turbo LoRA, 9 steps, 768x448) | ~2 min per second of video | ~45 GB |
+| Upscale to 1312x768 (latent upscaler + H3 refiner LoRA, 3 steps) | ~4 min per second of video | ~52 GB |
 | Text encoder preparation (first video only) | a few minutes | ~30 GB disk |
 | Sound / music (Bark + demucs) | ~1-3 min | moderate |
 | Dub alignment (demucs + Whisper small, CPU) | ~15 s per shot | small |

@@ -20,6 +20,10 @@ STEPS = 9
 MEMORY_LIMIT_GB = 48
 # Measured on an M5 Pro: about 2 minutes of generation per second of video.
 MINUTES_PER_SECOND = 2
+# The SOLRICKS upscaler re-draws a shot at 1312x768 in 3 steps: about 4 minutes per second.
+UPSCALED_WIDTH = 1312
+UPSCALED_HEIGHT = 768
+UPSCALE_MINUTES_PER_SECOND = 4
 ENCODER = "minimax_h3_text_encoder"
 VISION_SHARD = "model-vision.safetensors"
 
@@ -37,6 +41,10 @@ def shot_lengths(seconds: float) -> list[float]:
 
 def estimate_minutes(seconds: float) -> int:
     return max(1, round(seconds * MINUTES_PER_SECOND))
+
+
+def estimate_upscale_minutes(seconds: float) -> int:
+    return max(3, round(seconds * UPSCALE_MINUTES_PER_SECOND))
 
 
 def animate(
@@ -83,6 +91,28 @@ def animate(
         subprocess.run(command, check=True, cwd=runtime, env=env)
     if not output.is_file():
         raise RuntimeError("MiniMax-H3 did not produce a video")
+    return output
+
+
+def upscale(clip: Path, output: Path, *, seed: int = 42) -> Path:
+    """Re-draw a MiniMax-H3 clip at 1312x768 (SOLRICKS upscaler), keeping its audio."""
+    python = isolated_python(".venv-minimax", "setup-minimax-env")
+    runtime = DATA_DIR / "vendor" / "minimax-h3-mac"
+    command = [
+        str(python), str(ROOT / "scripts" / "upscale_minimax.py"),
+        "--runtime", str(runtime),
+        "--checkpoint", str(local_model_path("text_to_video", "minimax_h3") / "FL2VA"),
+        "--transformer", str(local_model_path("text_to_video", "minimax_h3_int8")),
+        "--upscaler", str(local_model_path("text_to_video", "minimax_h3_upscaler")),
+        "--short-edge", str(UPSCALED_HEIGHT), "--seed", str(seed),
+        "--input", str(clip), "--output", str(output), "--ffmpeg", ffmpeg(),
+    ]
+    if shutil.which("caffeinate"):
+        command = ["caffeinate", "-dimsu", *command]
+    env = {**os.environ, "MINIMAX_H3_ACCEPT_LICENSE": "1"}
+    subprocess.run(command, check=True, cwd=runtime, env=env)
+    if not output.is_file():
+        raise RuntimeError("The MiniMax-H3 upscaler did not produce a video")
     return output
 
 

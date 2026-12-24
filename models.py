@@ -22,6 +22,7 @@ TEXT_TO_VIDEO_MODELS = {
     "minimax_h3": "MiniMaxAI/MiniMax-H3",
     "minimax_h3_int8": "water1234/MiniMax-H3-MLX-Argus-Calibrated-INT8",
     "minimax_h3_turbo": "water1234/MiniMax-H3-Turbo-v4-step600-EMA-MLX",
+    "minimax_h3_upscaler": "SOLRICKS/MiniMax-H3-Upscaler",
 }
 
 # Speech: Qwen3-TTS designs a voice from a description, Drama 3 (.venv-drama)
@@ -101,6 +102,15 @@ MODEL_METADATA = {
         "description": "Few-step Turbo LoRA (8 denoiser steps) for the minimax-h3-mac runtime",
         "repo_id": "water1234/MiniMax-H3-Turbo-v4-step600-EMA-MLX",
         "revision": "9771f9c606a50671bb94ee57191461602f02d1fc",
+    },
+    "minimax_h3_upscaler": {
+        "name": "MiniMax-H3 Upscaler (SOLRICKS)",
+        "type": "text_to_video",
+        "size": "2.6GB",
+        "description": "Latent upscaler and refiner LoRA that re-draw H3 shots at 1312x768",
+        "repo_id": "SOLRICKS/MiniMax-H3-Upscaler",
+        "revision": "45906eab5ce1693c1327db65775440ce098fe538",
+        "include": ["*.safetensors", "LICENSE*", "NOTICE", "manifest.json"],
     },
     "fish_drama3": {
         "name": "Fish Audio Drama 3 (MLX 4-bit)",

@@ -152,6 +152,20 @@ class OperationTests(unittest.TestCase):
         self.assertEqual(last.call_args.args[0].name, "shot0.mp4")
         self.assertEqual(len(concat.call_args.args[0]), 2)
 
+    def test_video_upscales_each_shot_before_joining(self):
+        def shot(prompt, output, **kwargs):
+            output.write_bytes(b"mp4")
+            return output
+
+        with mock.patch("generators.video.animate", side_effect=shot), \
+             mock.patch("generators.video.upscale", side_effect=lambda clip, out, **kw: out) as upscale, \
+             mock.patch("generators.av.last_frame", side_effect=lambda video, out: out) as last, \
+             mock.patch("generators.av.concat", side_effect=fake_file("video.mp4", b"joined")) as concat:
+            media.generate_video({"prompt": "rain", "duration": 20, "upscale": True})
+        self.assertEqual([c.args[0].name for c in upscale.call_args_list], ["shot0.mp4", "shot1.mp4"])
+        self.assertEqual(last.call_args.args[0].name, "shot0.mp4")
+        self.assertEqual([p.name for p in concat.call_args.args[0]], ["shot0-upscaled.mp4", "shot1-upscaled.mp4"])
+
     def test_video_rejects_bad_requests(self):
         bad = (
             {"prompt": "x", "speech": "hi"},
@@ -161,6 +175,7 @@ class OperationTests(unittest.TestCase):
             {"prompt": "x", "shots": [{"prompt": "a", "duration": 10}]},
             {"shots": [{"prompt": "a", "duration": 16}]},
             {"shots": [{"prompt": "a"}] * 5},
+            {"prompt": "x", "upscale": "yes"},
         )
         for payload in bad:
             with self.subTest(payload=payload), self.assertRaises(media.InvalidRequest):

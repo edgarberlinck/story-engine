@@ -232,6 +232,7 @@ async def video(
     characters: list[Character] | None = None,
     speech: list[Speech] | None = None,
     music: str | None = None,
+    upscale: bool = False,
     seed: int | None = None,
     output_path: OutputPath = None,
     wait_seconds: WaitSeconds = DEFAULT_WAIT_SECONDS,
@@ -244,13 +245,14 @@ async def video(
     is the first frame; with ``characters`` the first frame is composed from
     their sheets (and the reference). ``end_reference`` is the last frame.
     ``speech`` re-voices the dialogue, in order, with designed voices (Drama 3);
-    ``music`` describes background music (Bark). Takes about 2 minutes per
-    second of video: expect a job id and poll job(job_id).
+    ``music`` describes background music (Bark). ``upscale`` re-draws the
+    video at 1312x768 (about 4 more minutes per second). Takes about 2 minutes
+    per second of video: expect a job id and poll job(job_id).
     """
     payload = {
         "prompt": prompt, "duration": duration, "reference": reference,
-        "end_reference": end_reference, "music": music, "seed": seed,
-        "shots": [s.model_dump() for s in shots] if shots else None,
+        "end_reference": end_reference, "music": music, "upscale": upscale,
+        "seed": seed, "shots": [s.model_dump() for s in shots] if shots else None,
         "characters": [c.model_dump() for c in characters] if characters else None,
         "speech": [line.model_dump() for line in speech] if speech else None,
     }
