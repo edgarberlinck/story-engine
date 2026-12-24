@@ -4,7 +4,7 @@ Layout of an installation (``$STORY_ENGINE_HOME``, default ``~/.story-engine``):
 
     app/<version>/   released code      app/current -> app/<version>
     .venv*/          Python environments shared by all versions
-    models/          model weights      vendor/  LatentSync sources
+    models/          model weights      vendor/  MiniMax-H3 runtime sources
     logs/            story-engine.log (operations), launchd.log
     bin/story-engine the CLI wrapper (linked from ~/.local/bin)
     config.json      optional {"host": "127.0.0.1", "port": 8000}

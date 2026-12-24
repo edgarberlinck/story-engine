@@ -1,0 +1,102 @@
+"""Re-voice a generated video: replace its native speech with designed voices."""
+
+from pathlib import Path
+
+import numpy as np
+
+from generators import av, sound
+
+WINDOW_SECONDS = 0.05
+VOICE_THRESHOLD_DB = -30.0
+MIN_GAP_SECONDS = 0.35
+MIN_SEGMENT_SECONDS = 0.25
+MAX_TEMPO = 1.25
+LINE_GAP_SECONDS = 0.15
+FIRST_LINE_SECONDS = 0.5
+
+
+def voice_segments(vocals: np.ndarray, sample_rate: int) -> list[tuple[float, float]]:
+    """Time spans (seconds) where the vocal stem is active."""
+    window = int(WINDOW_SECONDS * sample_rate)
+    mono = vocals.mean(axis=1) if vocals.ndim == 2 else vocals
+    count = len(mono) // window
+    if count == 0:
+        return []
+    rms = np.sqrt(np.mean(mono[: count * window].reshape(count, window) ** 2, axis=1))
+    peak = rms.max()
+    if peak < 1e-4:
+        return []
+    active = 20 * np.log10(np.maximum(rms, 1e-10) / peak) > VOICE_THRESHOLD_DB
+    segments = []
+    start = None
+    for index, on in enumerate(np.append(active, False)):
+        if on and start is None:
+            start = index
+        elif not on and start is not None:
+            segments.append([start * WINDOW_SECONDS, index * WINDOW_SECONDS])
+            start = None
+    merged = []
+    for segment in segments:
+        if merged and segment[0] - merged[-1][1] < MIN_GAP_SECONDS:
+            merged[-1][1] = segment[1]
+        else:
+            merged.append(segment)
+    return [(a, b) for a, b in merged if b - a >= MIN_SEGMENT_SECONDS]
+
+
+def line_starts(segments: list[tuple[float, float]], lines: int) -> list[float]:
+    """Where each of ``lines`` spoken lines starts.
+
+    Speech segments are grouped into one group per line by splitting at the
+    largest pauses. With fewer segments than lines, the extra lines have no
+    start here and are placed after the previous line.
+    """
+    if not segments:
+        return []
+    groups = min(lines, len(segments))
+    gaps = sorted(
+        range(1, len(segments)),
+        key=lambda index: segments[index][0] - segments[index - 1][1],
+        reverse=True,
+    )[: groups - 1]
+    return [segments[0][0]] + [segments[index][0] for index in sorted(gaps)]
+
+
+def dub(video: Path, lines: list[Path], output: Path) -> Path:
+    """Replace the speech in ``video`` with ``lines``, keeping its effects and music."""
+    import soundfile
+
+    workdir = output.parent
+    track = av.extract_audio(video, workdir / f"{output.stem}-native.wav")
+    vocals, rest, sample_rate = sound.separate(track)
+    length = len(rest) / sample_rate
+    starts = line_starts(voice_segments(vocals, sample_rate), len(lines))
+
+    mix = rest.astype(np.float32)
+    cursor = FIRST_LINE_SECONDS
+    for index, line in enumerate(lines):
+        start = starts[index] if index < len(starts) else cursor
+        if index + 1 < len(starts):
+            window = starts[index + 1] - LINE_GAP_SECONDS - start
+        else:
+            window = length - start
+        trimmed = av.prepare_line(line, workdir / f"{output.stem}-line{index}.wav")
+        spoken = av.duration(trimmed)
+        if window > 0 and spoken > window:
+            trimmed = av.prepare_line(
+                line, workdir / f"{output.stem}-line{index}-fast.wav", min(spoken / window, MAX_TEMPO)
+            )
+        audio, rate = soundfile.read(trimmed, dtype="float32", always_2d=True)
+        if rate != sample_rate:
+            raise RuntimeError(f"Unexpected sample rate {rate} for a spoken line")
+        offset = int(start * sample_rate)
+        end = min(len(mix), offset + len(audio))
+        if offset < end:
+            mix[offset:end] += audio[: end - offset]
+        cursor = start + len(audio) / sample_rate + LINE_GAP_SECONDS
+    peak = np.abs(mix).max()
+    if peak > 1.0:
+        mix /= peak
+    mixed = workdir / f"{output.stem}-mix.wav"
+    soundfile.write(mixed, mix, sample_rate)
+    return av.replace_audio(video, mixed, output)

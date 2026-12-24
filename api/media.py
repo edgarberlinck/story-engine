@@ -3,8 +3,8 @@
 Every operation takes a JSON-like payload, generates into a temporary
 directory and returns ``(bytes, content_type)``. Nothing is persisted.
 
-Images (``reference`` and ``characters[].image``) are base64 strings or data
-URLs. The MCP server also accepts absolute local file paths.
+Images (``reference``, ``end_reference`` and ``characters[].image``) are
+base64 strings or data URLs. The MCP server also accepts absolute local file paths.
 """
 
 import base64
@@ -16,8 +16,10 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-CHARACTER_MODELS = ("flux_dev", "flux_klein")
 MAX_CHARACTERS = 6
+MAX_SHOTS = 4
+MAX_LINES = 8
+MAX_MUSIC_SECONDS = 120
 MAX_IMAGE_PIXELS = 4096 * 4096
 SHEET_LAYOUT = (
     "Show the same character in consistent full-body front, side and back "
@@ -162,6 +164,7 @@ def generate_character(payload: dict, allow_paths: bool = False):
     """Character sheet from a description and, optionally, a reference image."""
     prompt = required_text(payload, "prompt")
     name = optional_text(payload, "name")
+    seed = optional_int(payload, "seed", 42, 0, 2**32 - 1)
     from generators import image
 
     with _workdir() as tmp:
@@ -169,22 +172,15 @@ def generate_character(payload: dict, allow_paths: bool = False):
         inputs = read_inputs({"reference": payload.get("reference")}, workdir, allow_paths)
         subject = f"Character design sheet for {name}" if name else "Character design sheet"
         output = workdir / "character.png"
+        _stage("rendering character sheet (FLUX.2 Klein)")
         if inputs.reference:
-            model = optional_text(payload, "model", "flux_klein")
-            if model != "flux_klein":
-                raise InvalidRequest("a reference image requires model flux_klein")
-            _stage("rendering image (FLUX.2 Klein)")
             image.image_from_references(
                 f"{subject}: {prompt}. Use image 1 as the reference for the "
                 f"character's identity, face, hair, body and outfit. {SHEET_LAYOUT}",
-                [inputs.reference], output,
+                [inputs.reference], output, seed=seed,
             )
         else:
-            model = optional_text(payload, "model", "flux_dev")
-            if model not in CHARACTER_MODELS:
-                raise InvalidRequest(f"model must be one of: {', '.join(CHARACTER_MODELS)}")
-            _stage("rendering character sheet (FLUX.1-dev, a few minutes)")
-            image.text_to_image(f"{subject}: {prompt}. {SHEET_LAYOUT}", output, model=model)
+            image.text_to_image(f"{subject}: {prompt}. {SHEET_LAYOUT}", output, seed=seed)
         return output.read_bytes(), "image/png"
 
 
@@ -212,79 +208,131 @@ def generate_scene(payload: dict, allow_paths: bool = False):
         return output.read_bytes(), "image/png"
 
 
-def _speech_request(payload: dict) -> dict | None:
+def _shots(payload: dict) -> list[tuple[str, float]]:
+    """``(prompt, seconds)`` for each shot: one ``prompt`` or a list of ``shots``."""
+    from generators.video import MAX_SECONDS, MIN_SECONDS, shot_lengths
+
+    shots = payload.get("shots")
+    if shots is None:
+        prompt = required_text(payload, "prompt")
+        seconds = optional_number(payload, "duration", 10, MIN_SECONDS, MAX_SECONDS * MAX_SHOTS)
+        return [(prompt, length) for length in shot_lengths(seconds)]
+    if payload.get("prompt") is not None or payload.get("duration") is not None:
+        raise InvalidRequest("use either prompt/duration or shots")
+    if not isinstance(shots, list) or not 1 <= len(shots) <= MAX_SHOTS:
+        raise InvalidRequest(f"shots must be a list of 1 to {MAX_SHOTS} objects with prompt and duration")
+    parsed = []
+    for shot in shots:
+        if not isinstance(shot, dict):
+            raise InvalidRequest("each shot must be an object with prompt and duration")
+        parsed.append(
+            (required_text(shot, "prompt"), optional_number(shot, "duration", 10, MIN_SECONDS, MAX_SECONDS))
+        )
+    return parsed
+
+
+def _speech_lines(payload: dict) -> list[dict]:
     speech = payload.get("speech")
     if speech is None:
-        return None
-    if not isinstance(speech, dict):
-        raise InvalidRequest("speech must be an object with text and voice")
-    lip_sync = speech.get("lip_sync", True)
-    if not isinstance(lip_sync, bool):
-        raise InvalidRequest("speech.lip_sync must be a boolean")
-    return {
-        "text": required_text(speech, "text"),
-        "voice": required_text(speech, "voice"),
-        "language": optional_text(speech, "language", "English"),
-        "lip_sync": lip_sync,
-    }
+        return []
+    if isinstance(speech, dict):
+        speech = [speech]
+    if not isinstance(speech, list) or not 1 <= len(speech) <= MAX_LINES:
+        raise InvalidRequest(f"speech must be a list of 1 to {MAX_LINES} lines with text and voice")
+    lines = []
+    for line in speech:
+        if not isinstance(line, dict):
+            raise InvalidRequest("each speech line must be an object with text and voice")
+        lines.append({
+            "text": required_text(line, "text"),
+            "voice": required_text(line, "voice"),
+            "language": optional_text(line, "language", "English"),
+        })
+    return lines
+
+
+def _with_dialogue(prompt: str, lines: list[dict]) -> str:
+    """Make sure the video model speaks every line, so the dub lines up with mouths."""
+    from generators.audio import _without_cues
+
+    missing = [_without_cues(line["text"]) for line in lines]
+    missing = [text for text in missing if text and text not in prompt]
+    if not missing:
+        return prompt
+    return prompt + " Dialogue, in order: " + " ".join(f'"{text}"' for text in missing)
+
+
+def optional_number(payload: dict, key: str, default: float, low: float, high: float) -> float:
+    value = payload.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+        raise InvalidRequest(f"{key} must be a number between {low:g} and {high:g}")
+    return float(value)
 
 
 def generate_video(payload: dict, allow_paths: bool = False):
-    """Animate a scene, optionally with lip-synced speech and ambient sound.
+    """Video with native sound (MiniMax-H3), optionally re-voiced and with music.
 
-    The start frame is ``reference``; without it, one is composed from the
-    character sheets. Cosmos conditions on that single frame only.
+    The first frame is ``reference``; with character sheets, one is composed
+    from them (and the reference, if any). ``end_reference`` is the last frame.
+    Longer videos are generated as shots, each continuing from the last frame
+    of the previous one. ``speech`` lines replace the model's own voices with
+    designed ones (Drama 3), and ``music`` adds a Bark score underneath.
     """
-    prompt = required_text(payload, "prompt")
+    shots = _shots(payload)
+    lines = _speech_lines(payload)
+    music_prompt = optional_text(payload, "music")
     seed = optional_int(payload, "seed", 42, 0, 2**32 - 1)
-    sound_prompt = optional_text(payload, "sound")
-    speech = _speech_request(payload)
+    if lines and len(shots) == 1:
+        shots = [(_with_dialogue(shots[0][0], lines), shots[0][1])]
     from generators import av, image, video
 
     with _workdir() as tmp:
         workdir = Path(tmp)
         inputs = read_inputs(payload, workdir, allow_paths)
-        if inputs.reference:
-            frame = inputs.reference
-        elif inputs.characters:
-            _stage("composing the start frame (FLUX.2 Klein)")
-            frame = image.image_from_references(
-                reference_prompt(prompt, inputs), inputs.images,
-                workdir / "frame.png", seed=seed,
-                width=video.WIDTH, height=video.HEIGHT,
+        last = None
+        if payload.get("end_reference") is not None:
+            data = _image_bytes(payload["end_reference"], "end_reference", allow_paths)
+            last = _save_image(data, "end_reference", workdir / "end_reference.png")
+        first = inputs.reference
+        if inputs.characters:
+            _stage("composing the first frame (FLUX.2 Klein)")
+            first = image.image_from_references(
+                reference_prompt(shots[0][0], inputs), inputs.images,
+                workdir / "frame.png", seed=seed, width=video.WIDTH, height=video.HEIGHT,
             )
-        else:
-            raise InvalidRequest("a video needs a reference and/or characters")
 
-        _stage("animating (Cosmos 3, about 7 min)")
-        result = video.animate(frame, prompt, workdir / "video.mp4", seed=seed)
-        speech_path = None
-        if speech:
-            from generators import audio
-
-            _stage("speaking (Qwen3-TTS voice + Drama 3)")
-            speech_path = audio.speak(
-                speech["text"], speech["voice"], workdir / "speech.wav",
-                language=speech["language"], seed=seed,
+        clips = []
+        for index, (prompt, seconds) in enumerate(shots):
+            if index:
+                first = av.last_frame(clips[-1], workdir / f"shot{index}-first.png")
+            _stage(
+                f"animating shot {index + 1}/{len(shots)}, {seconds:g} s "
+                f"(MiniMax-H3, about {video.estimate_minutes(seconds)} min)"
             )
-            if speech["lip_sync"]:
-                from generators.lipsync import lip_sync
+            clips.append(video.animate(
+                prompt, workdir / f"shot{index}.mp4", seconds=seconds, first=first,
+                last=last if index == len(shots) - 1 else None, seed=seed + index,
+            ))
+        result = av.concat(clips, workdir / "video.mp4")
 
-                _stage("lip sync (LatentSync, about 4-5 min per second of speech)")
-                result = lip_sync(result, speech_path, workdir / "synced.mp4", seed=seed)
-                speech_path = None
-            else:
-                result = av.add_audio(
-                    result, workdir / "spoken.mp4", speech=speech_path, loop_video=True
-                )
-        if sound_prompt:
-            from generators import audio
+        if lines:
+            from generators import audio, dub
 
-            _stage("ambient sound (Stable Audio Open, about 1.5 min)")
-            sound = audio.ambient_sound(
-                sound_prompt, av.duration(result), workdir / "sound.wav"
-            )
-            result = av.add_audio(result, workdir / "final.mp4", sound=sound)
+            spoken, voices = [], {}
+            for index, line in enumerate(lines):
+                _stage(f"speaking line {index + 1}/{len(lines)} (Qwen3-TTS voice + Drama 3)")
+                spoken.append(audio.speak(
+                    line["text"], line["voice"], workdir / f"line{index}.wav",
+                    language=line["language"], seed=seed, voices=voices,
+                ))
+            _stage("dubbing (demucs)")
+            result = dub.dub(result, spoken, workdir / "dubbed.mp4")
+        if music_prompt:
+            from generators import sound
+
+            _stage("composing music (Bark, a few minutes)")
+            score = sound.music(music_prompt, workdir / "music.wav", seconds=av.duration(result), seed=seed)
+            result = av.add_music(result, score, workdir / "final.mp4")
         return result.read_bytes(), "video/mp4"
 
 
@@ -307,9 +355,44 @@ def generate_voice(payload: dict, allow_paths: bool = False):
         return output.read_bytes(), "audio/wav"
 
 
+def generate_sound(payload: dict, allow_paths: bool = False):
+    """Music or a sound effect from text (Suno Bark), as WAV.
+
+    With ``music``, ``prompt`` describes instrumental music (vocals are
+    removed) and ``duration`` loops it. Otherwise ``prompt`` is Bark text:
+    non-verbal cues such as ``[laughs]``, ``[sighs]`` or ``[gasps]`` and short
+    exclamations, in the voice of ``preset`` (e.g. ``v2/en_speaker_6``).
+    """
+    prompt = required_text(payload, "prompt")
+    music = payload.get("music", False)
+    if not isinstance(music, bool):
+        raise InvalidRequest("music must be a boolean")
+    seed = optional_int(payload, "seed", 42, 0, 2**32 - 1)
+    preset = optional_text(payload, "preset")
+    seconds = None
+    if payload.get("duration") is not None:
+        if not music:
+            raise InvalidRequest("duration only applies to music")
+        seconds = optional_number(payload, "duration", 10, 1, MAX_MUSIC_SECONDS)
+    from generators import sound
+
+    with _workdir() as tmp:
+        output = Path(tmp) / "sound.wav"
+        if music:
+            if preset:
+                raise InvalidRequest("preset does not apply to music")
+            _stage("composing music (Bark + demucs, a few minutes)")
+            sound.music(prompt, output, seconds=seconds, seed=seed)
+        else:
+            _stage("generating sound (Bark, a few minutes)")
+            sound.bark(prompt, output, preset=preset, seed=seed)
+        return output.read_bytes(), "audio/wav"
+
+
 OPERATIONS = {
     "character": generate_character,
     "scene": generate_scene,
     "video": generate_video,
     "voice": generate_voice,
+    "sound": generate_sound,
 }

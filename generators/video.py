@@ -1,76 +1,105 @@
-"""Image-to-video with Cosmos 3 Nano on Apple Metal (MLX port)."""
+"""Video with native synchronized audio: MiniMax-H3 on Apple Metal (minimax-h3-mac MLX runtime)."""
 
+import json
+import math
+import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
-from generators.common import ROOT, isolated_python, local_model_path
+from generators.common import DATA_DIR, ROOT, ffmpeg, isolated_python, local_model_path
 
-WIDTH = 832
-HEIGHT = 480
-FRAMES = 48
-FPS = 24
-STEPS = 30
-GUIDANCE = 6.0
-NEGATIVE_PROMPT = (
-    "static, still frame, blurred details, subtitles, worst quality, low "
-    "quality, deformed, disfigured, extra limbs, fused fingers, messy background"
-)
+WIDTH = 768
+HEIGHT = 448
+MIN_SECONDS = 5
+MAX_SECONDS = 15
+STEPS = 9
+MEMORY_LIMIT_GB = 48
+# Measured on an M5 Pro: about 2 minutes of generation per second of video.
+MINUTES_PER_SECOND = 2
+ENCODER = "minimax_h3_text_encoder"
+VISION_SHARD = "model-vision.safetensors"
 
 
-def fit_frame(image: Image.Image, width: int = WIDTH, height: int = HEIGHT) -> Image.Image:
-    """Fit an image into the video frame without distorting it.
+def fit_frame(image: Image.Image) -> Image.Image:
+    """Scale and center-crop a keyframe to the video canvas (H3 would stretch it)."""
+    return ImageOps.fit(image.convert("RGB"), (WIDTH, HEIGHT), Image.LANCZOS)
 
-    Matching aspect ratios are resized; others are contained and padded by
-    repeating the border pixels.
+
+def shot_lengths(seconds: float) -> list[float]:
+    """Split ``seconds`` into equal shots of at most MAX_SECONDS each."""
+    count = max(1, math.ceil(seconds / MAX_SECONDS))
+    return [round(seconds / count, 2)] * count
+
+
+def estimate_minutes(seconds: float) -> int:
+    return max(1, round(seconds * MINUTES_PER_SECOND))
+
+
+def animate(
+    prompt: str, output: Path, *, seconds: float = 10, first: Path | None = None,
+    last: Path | None = None, seed: int = 42,
+) -> Path:
+    """Generate a 24 fps MP4 with native 32 kHz stereo audio.
+
+    Dialogue in quotes in ``prompt`` is spoken. ``first`` and ``last`` are
+    optional keyframes for the first and last frames.
     """
-    image = image.convert("RGB")
-    src_w, src_h = image.size
-    if abs(src_w / src_h - width / height) <= 0.02:
-        return image.resize((width, height), Image.LANCZOS)
-
-    scale = min(width / src_w, height / src_h)
-    fit_w, fit_h = max(1, round(src_w * scale)), max(1, round(src_h * scale))
-    fitted = image.resize((fit_w, fit_h), Image.LANCZOS)
-    left, top = (width - fit_w) // 2, (height - fit_h) // 2
-    canvas = Image.new("RGB", (width, height))
-    for y in range(top):
-        canvas.paste(fitted.crop((0, 0, fit_w, 1)), (left, y))
-    for y in range(top + fit_h, height):
-        canvas.paste(fitted.crop((0, fit_h - 1, fit_w, fit_h)), (left, y))
-    for x in range(left):
-        canvas.paste(fitted.crop((0, 0, 1, fit_h)), (x, top))
-    for x in range(left + fit_w, width):
-        canvas.paste(fitted.crop((fit_w - 1, 0, fit_w, fit_h)), (x, top))
-    canvas.paste(fitted, (left, top))
-    return canvas
-
-
-def animate(image: Path, prompt: str, output: Path, *, seed: int = 42) -> Path:
-    """Animate a start frame into a silent 2 s, 24 fps MP4."""
-    python = isolated_python(".venv-cosmos-mlx", "setup-cosmos-mlx-env")
-    model_dir = local_model_path("image_to_video", "cosmos3_nano")
-    with tempfile.TemporaryDirectory(prefix="story-engine-cosmos-") as tmp:
-        frame = Path(tmp) / "frame.png"
-        with Image.open(image) as source:
-            fit_frame(source).save(frame)
-        subprocess.run(
-            [
-                str(python), str(ROOT / "scripts" / "run_cosmos_mlx.py"),
-                "--model-dir", str(model_dir),
-                "--image", str(frame),
-                "--prompt", prompt,
-                "--negative-prompt", NEGATIVE_PROMPT,
-                "--output", str(output),
-                "--width", str(WIDTH), "--height", str(HEIGHT),
-                "--frames", str(FRAMES), "--fps", str(FPS),
-                "--steps", str(STEPS), "--guidance", str(GUIDANCE),
-                "--seed", str(seed),
-            ],
-            check=True,
-        )
+    if not MIN_SECONDS <= seconds <= MAX_SECONDS:
+        raise ValueError(f"A MiniMax-H3 shot lasts {MIN_SECONDS}-{MAX_SECONDS} seconds")
+    python = isolated_python(".venv-minimax", "setup-minimax-env")
+    runtime = DATA_DIR / "vendor" / "minimax-h3-mac"
+    checkpoint = local_model_path("text_to_video", "minimax_h3") / "FL2VA"
+    encoder = text_encoder(python, runtime, checkpoint)
+    with tempfile.TemporaryDirectory(prefix="story-engine-h3-") as tmp:
+        keyframes = []
+        for anchor, image in (("first", first), ("last", last)):
+            if image is None:
+                continue
+            frame = Path(tmp) / f"{anchor}.png"
+            with Image.open(image) as source:
+                fit_frame(source).save(frame)
+            keyframes += ["--image", str(frame), "--anchor", anchor]
+        command = [
+            str(python), str(runtime / "scripts" / "generate.py"), prompt, *keyframes,
+            "--checkpoint", str(checkpoint),
+            "--transformer", str(local_model_path("text_to_video", "minimax_h3_int8")),
+            "--text-encoder", str(encoder),
+            "--turbo-lora", str(local_model_path("text_to_video", "minimax_h3_turbo")),
+            "--turbo-lora-scale", "1.0",
+            "--profile", "quality", "--no-low-memory", "--stream-blocks",
+            "--resolution", f"{WIDTH}x{HEIGHT}", "--duration", f"{seconds:g}",
+            "--steps", str(STEPS), "--seed", str(seed),
+            "--memory-limit-gb", str(MEMORY_LIMIT_GB), "--no-block-cache",
+            "--dense-dequant-profile", "off", "--ffmpeg", ffmpeg(), "--require-muxed-mp4",
+            "--output", str(output),
+        ]
+        if shutil.which("caffeinate"):
+            command = ["caffeinate", "-dimsu", *command]
+        env = {**os.environ, "MINIMAX_H3_ACCEPT_LICENSE": "1"}
+        subprocess.run(command, check=True, cwd=runtime, env=env)
     if not output.is_file():
-        raise RuntimeError("Cosmos did not produce a video")
+        raise RuntimeError("MiniMax-H3 did not produce a video")
     return output
+
+
+def text_encoder(python: Path, runtime: Path, checkpoint: Path) -> Path:
+    """The 8-bit text encoder with its vision tower, built once from the FL2VA weights."""
+    from models import MODEL_PATHS
+
+    encoder = DATA_DIR / MODEL_PATHS["text_to_video"] / ENCODER
+    index = encoder / "model.safetensors.index.json"
+    if index.is_file() and VISION_SHARD in json.loads(index.read_text())["weight_map"].values():
+        return encoder
+    subprocess.run(
+        [
+            str(python), str(ROOT / "scripts" / "prepare_minimax_encoder.py"),
+            "--runtime", str(runtime), "--source", str(checkpoint / "text_encoder"),
+            "--output", str(encoder),
+        ],
+        check=True,
+    )
+    return encoder

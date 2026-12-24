@@ -22,37 +22,50 @@ Joana. ...").
 
 | Operation | Fields | Returns |
 |-----------|--------|---------|
-| `character` | `prompt`, `name?`, `reference?`, `model?` (`flux_dev` \| `flux_klein`) | PNG multi-view character sheet. Without a reference, FLUX.1-dev (default). With one, FLUX.2 Klein keeps the identity of the referenced character. |
+| `character` | `prompt`, `name?`, `reference?`, `seed?` | PNG multi-view character sheet (FLUX.2 Klein). With a reference, the identity of the referenced character is kept. |
 | `scene` | `prompt`, `reference?`, `characters?`, `width?`, `height?` (256–2048, multiples of 16, default 1024), `seed?` | PNG composed by FLUX.2 Klein. Needs at least one image. |
-| `video` | `prompt`, `reference?`, `characters?`, `speech?`, `sound?`, `seed?` | MP4, 832x480. See below. |
+| `video` | `prompt` + `duration?` or `shots`, `reference?`, `end_reference?`, `characters?`, `speech?`, `music?`, `seed?` | MP4, 768x448, 24 fps, with sound. See below. |
 | `voice` | `text` (inline cues like `[sighs]` allowed), `prompt` (voice description), `language?` (default English), `seed?` | WAV: Qwen3-TTS VoiceDesign designs the voice, Fish Audio Drama 3 performs it (Qwen3-TTS alone if Drama 3 is not installed) |
+| `sound` | `prompt`, `music?` (default false), `duration?` (music only, 1–120 s), `preset?` (effects only, e.g. `v2/en_speaker_6`), `seed?` | WAV from Suno Bark. With `music`, instrumental music (vocals removed with demucs), looped to `duration`. Otherwise a short sound or non-verbal effect (`[laughs]`, `[sighs]`, `[gasps]`, short exclamations), up to ~13 s. |
 
 ### Video
 
-1. **Start frame:** `reference` is used as the first frame (letterboxed to 832x480,
-   never distorted). Without it, a frame is composed from `characters` with
-   FLUX.2 Klein. When `reference` is given, `characters` are ignored: Cosmos
-   conditions on a single image.
-2. **Motion:** Cosmos 3 Nano (MLX) animates the frame following `prompt`:
-   48 frames at 24 fps (2 s), 30 steps.
-3. **Speech** (optional), `{"text", "voice", "language?", "lip_sync?": true}`:
-   the line is spoken in a voice designed from `voice`.
-   - `lip_sync: true` (default): LatentSync 1.6 re-renders the mouth of the
-     most prominent face. The clip is looped back and forth to the speech
-     length (25 fps output). Every frame needs a detectable face of at least
-     about 50x80 px; otherwise the request fails, so use `lip_sync: false` for
-     wide shots or off-screen narration.
-   - `lip_sync: false`: the speech is muxed over the clip, looped to the speech length.
-4. **Sound** (optional), a text description of ambient sound or effects
-   (Stable Audio Open), generated for the final clip length and mixed under any speech.
+MiniMax-H3 (MLX) generates the picture **and** its sound together (effects,
+ambience, and speech for dialogue written in quotes in the prompt, in any language).
+
+1. **Shots:** a single `prompt` with `duration` (5–60 s, default 10) is split
+   into equal shots of at most 15 s. Or pass `shots`: up to 4
+   `{"prompt", "duration"}` (5–15 s each), one prompt per shot. Each shot
+   starts from the last frame of the previous one; shots are joined into one MP4.
+2. **First frame:** `reference` is the first frame (scaled and center-cropped
+   to 768x448). With `characters`, FLUX.2 Klein first composes a frame from
+   the reference (if any) and the named sheets. Without images, H3 starts from text.
+   `end_reference` is the last frame of the last shot.
+3. **Speech** (optional): a list of up to 8 `{"text", "voice", "language?"}`
+   lines, in the order they are spoken (a single object is accepted). Each line
+   is spoken in a voice designed from `voice` (Qwen3-TTS + Drama 3; the same
+   `voice` description reuses the same voice) and dubbed over H3's own speech:
+   demucs separates H3's voices from its effects, and each line is placed where
+   the H3 characters start talking (sped up to 1.25x if needed to fit). With a
+   single shot, lines missing from the prompt are appended as quoted dialogue so
+   the mouths move. For several shots, quote each shot's lines in its prompt.
+4. **Music** (optional): a description of a music bed ("playful jazzy office
+   comedy music"). Bark composes it, demucs removes its vocals, it is looped to
+   the video length and ducked under the dialogue.
+
+Length and quality: one H3 shot lasts at most 15 s; a request at most 60 s. Longer
+videos are made by chaining requests (pass the last frame of one as the
+`reference` of the next) and joining them. Consistency drifts with every shot
+continued from a last frame, so for long pieces compose a fresh first frame per
+shot with `characters`.
 
 ## Jobs
 
 Generation runs one request at a time on a single worker (the models share
-the GPU); other requests queue. A video takes 10-35 minutes, longer than most
+the GPU); other requests queue. A video takes about 2 minutes per second of output (20 min for 10 s), longer than most
 client timeouts, so both surfaces expose jobs. A job reports `job_id`,
 `operation`, `status` (`queued`, `running`, `done` or `failed`), `stage` (for
-example `animating (Cosmos 3, about 7 min)`), `elapsed_seconds` and, when
+example `animating shot 1/2, 10 s (MiniMax-H3, about 20 min)`), `elapsed_seconds` and, when
 finished, `content_type` and `error`. The last 32 finished jobs are kept in
 memory until the service restarts.
 
@@ -76,10 +89,11 @@ rejected. Errors are `{"error": "..."}` with 400 (invalid request), 404, 415 or 
 IMG=$(base64 -i joana.png)
 JOB=$(curl -s localhost:8000/jobs/video -H 'Content-Type: application/json' -d @- <<JSON | jq -r .job_id
 {
-  "prompt": "Joana waves at the camera and smiles",
+  "prompt": "Joana waves at the camera and smiles, busy street market ambience",
   "characters": [{"name": "Joana", "image": "$IMG"}],
-  "speech": {"text": "Oi, Marcão!", "voice": "Young Brazilian woman, bright voice", "language": "Portuguese"},
-  "sound": "busy street market ambience"
+  "duration": 10,
+  "speech": [{"text": "Oi, Marcão!", "voice": "Young Brazilian woman, bright voice", "language": "Portuguese"}],
+  "music": "light acoustic guitar, cheerful"
 }
 JSON
 )
@@ -95,7 +109,7 @@ the service and writes results to `output_path`, so every agent shares the one
 GPU queue and the service log. If the service is down, tools fail with
 "run `story-engine start`". From a checkout, `make mcp` runs the models in-process instead.
 
-Tools `character`, `scene`, `video` and `voice` take the same fields plus:
+Tools `character`, `scene`, `video`, `voice` and `sound` take the same fields plus:
 
 - `output_path`: an absolute file or directory. The result is saved there
   (in a directory, as `<operation>-<job_id>.<ext>`) and its `path` is
@@ -128,7 +142,8 @@ Skills:
 |-------|-----|
 | `story-engine-character` | Character sheets from text or a reference image |
 | `story-engine-scene` | Stills composed from a scene reference and/or named character sheets |
-| `story-engine-video` | Animated clips with speech, lip sync and ambient sound |
+| `story-engine-video` | Videos with native sound, dubbed dialogue and music |
+| `story-engine-sound` | Music beds and sound effects (WAV) |
 | `story-engine-voice` | Designed voices / narration (WAV) |
 
 Other clients, with `SE=~/.story-engine/bin/story-engine` (use the expanded absolute path):
@@ -144,11 +159,10 @@ Other clients, with `SE=~/.story-engine/bin/story-engine` (use the expanded abso
 | Step | Time | Peak memory |
 |------|------|-------------|
 | Voice (Qwen3-TTS design + Drama 3 4-bit) | ~30 s | ~26 GB |
-| Ambient sound, 4 s (Stable Audio Open, 100 steps) | ~1.5 min | moderate |
-| Scene / character with references (Klein, 4 steps) | ~10 s | moderate |
-| Character without reference (FLUX.1-dev, 30 steps) | minutes | large |
-| Video (Cosmos 3 Nano MLX, 2 s) | ~7 min | ~29 GB |
-| Lip sync (LatentSync 1.6, MPS FP32) | ~5 min per second of speech | ~11 GB RAM + MPS |
+| Scene / character (Klein, 4 steps) | ~10-15 s | moderate |
+| Video (MiniMax-H3 int8 + turbo LoRA, 9 steps, 768x448) | ~2 min per second of video | ~45 GB |
+| Text encoder preparation (first video only) | a few minutes | ~30 GB disk |
+| Sound / music (Bark + demucs) | ~1-3 min | moderate |
 
 Models load per request and are released afterwards.
 
@@ -160,14 +174,14 @@ story-engine models    # download the weights (TUI; `hf auth login` first for ga
 ```
 
 The installer needs macOS on Apple Silicon and Homebrew (it installs `ffmpeg`,
-`python@3.12`, `python@3.10` and `rust` if missing). It installs the tagged
+`python@3.12` and `rust` if missing). It installs the tagged
 source, builds the environments and the model manager locally, into
 `~/.story-engine` (`STORY_ENGINE_HOME`):
 
 | Path | Content |
 |------|---------|
 | `app/<version>/`, `app/current` | Released source (with the compiled `bin/models-ui`); the last 2 versions are kept |
-| `.venv`, `.venv-cosmos-mlx`, `.venv-drama`, `.venv-latentsync`, `vendor/` | Python runtimes and LatentSync sources, shared by versions |
+| `.venv`, `.venv-drama`, `.venv-minimax`, `vendor/` | Python runtimes and the MiniMax-H3 MLX runtime sources, shared by versions |
 | `models/` | Model weights |
 | `logs/story-engine.log` | Operations log (requests, job stages, timings, model output), rotated at 20 MB |
 | `bin/story-engine` | The CLI, linked from `~/.local/bin/story-engine` |
@@ -199,11 +213,11 @@ to start a new line. To test the installer locally: `make package`, then
 ### From a checkout
 
 ```bash
-make install                 # main env, weights, and both isolated runtimes
-make setup-cosmos-mlx-env    # .venv-cosmos-mlx (python3.12)
+make install                 # main env, weights, and the isolated runtimes
 make setup-drama-env         # .venv-drama (python3.12)
-make setup-latentsync-env    # .venv-latentsync (python3.10) + vendor/LatentSync
+make setup-minimax-env       # .venv-minimax (python3.12) + vendor/minimax-h3-mac (pinned, patched)
 ```
 
-`ffmpeg` must be on `PATH`. LatentSync downloads its face detector and
-`stabilityai/sd-vae-ft-mse` on first run.
+`ffmpeg` must be on `PATH`. The first video builds the 8-bit H3 text encoder
+(`models/text_to_video/minimax_h3_text_encoder`), and demucs downloads its
+weights (~80 MB) on first use.

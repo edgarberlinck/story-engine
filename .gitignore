@@ -1,7 +1,7 @@
 # Virtual Environments
 .venv/
-.venv-cosmos-mlx/
-.venv-latentsync/
+.venv-minimax/
+.venv-drama/
 venv/
 env/
 ENV/
@@ -40,6 +40,7 @@ Thumbs.db
 tmp/
 temp/
 outputs/
+output/
 
 # Databases
 *.db

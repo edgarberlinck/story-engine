@@ -1,4 +1,4 @@
-"""Image generation: FLUX.1 Dev text-to-image and FLUX.2 Klein with references."""
+"""Image generation with FLUX.2 Klein, from text alone or with reference images."""
 
 from pathlib import Path
 
@@ -23,50 +23,24 @@ def _fit_reference(image: Image.Image) -> Image.Image:
 
 
 def text_to_image(
-    prompt: str, output: Path, *, model: str = "flux_dev", seed: int = 42,
-    width: int = 1024, height: int = 1024,
+    prompt: str, output: Path, *, seed: int = 42, width: int = 1024, height: int = 1024,
 ) -> Path:
-    import torch
-    from diffusers import Flux2KleinPipeline, FluxPipeline
-
-    from models import get_model_config
-
-    if model == "flux_dev":
-        pipeline_cls, steps, guidance = FluxPipeline, 30, 7.5
-    elif model == "flux_klein":
-        pipeline_cls, steps, guidance = Flux2KleinPipeline, 4, 7.5
-    else:
-        raise ValueError(f"Unsupported image model: {model}")
-
-    device, dtype = get_model_config("diffusion")
-    pipe = None
-    try:
-        pipe = pipeline_cls.from_pretrained(
-            str(local_model_path("diffusion", model)), torch_dtype=dtype
-        ).to(device)
-        image = pipe(
-            prompt,
-            generator=torch.Generator(device=device).manual_seed(seed),
-            num_inference_steps=steps,
-            guidance_scale=guidance,
-            width=width,
-            height=height,
-            max_sequence_length=512,
-        ).images[0]
-    finally:
-        del pipe
-        release_memory()
-    image.save(output)
-    return output
+    return _render(prompt, [], output, seed=seed, width=width, height=height)
 
 
 def image_from_references(
     prompt: str, references: list[Path], output: Path, *, seed: int = 42,
     width: int = 1024, height: int = 1024,
 ) -> Path:
-    """Render one image conditioned on reference images with FLUX.2 Klein."""
+    """Render one image conditioned on reference images."""
     if not references:
         raise ValueError("At least one reference image is required")
+    return _render(prompt, references, output, seed=seed, width=width, height=height)
+
+
+def _render(
+    prompt: str, references: list[Path], output: Path, *, seed: int, width: int, height: int,
+) -> Path:
     import torch
     from diffusers import Flux2KleinPipeline
 
@@ -84,7 +58,7 @@ def image_from_references(
             str(local_model_path("diffusion", "flux_klein")), torch_dtype=dtype
         ).to(device)
         image = pipe(
-            image=images,
+            image=images or None,
             prompt=prompt,
             width=width,
             height=height,
