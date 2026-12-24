@@ -11,6 +11,7 @@ from generators import av, dub, sound
 from generators.common import ffmpeg
 from generators.image import _fit_reference
 from generators.video import fit_frame, shot_lengths
+from scripts.upscale_minimax import chunks, redraw_sigmas, target_size
 
 
 class FrameTests(unittest.TestCase):
@@ -29,6 +30,23 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(shot_lengths(10), [10])
         self.assertEqual(shot_lengths(20), [10, 10])
         self.assertEqual(shot_lengths(31), [10.33] * 3)
+
+
+class UpscaleTests(unittest.TestCase):
+    def test_target_size_and_redraw_schedule(self):
+        self.assertEqual(target_size(768, 448, 768), (1312, 768))
+        self.assertEqual([round(s, 2) for s in redraw_sigmas(0.6, 3)], [0.6, 0.48, 0.3, 0.0])
+
+    def test_long_shots_split_into_even_overlapping_chunks(self):
+        self.assertEqual(chunks(241, 241, 24), [(0, 241)])
+        spans = chunks(361, 241, 24)
+        self.assertEqual(spans, [(0, 193), (168, 361)])
+        for count in (242, 500, 1000):
+            spans = chunks(count, 241, 24)
+            self.assertEqual((spans[0][0], spans[-1][1]), (0, count))
+            for (_, end), (start, _) in zip(spans, spans[1:]):
+                self.assertGreaterEqual(end - start, 24)
+            self.assertTrue(all(end - start <= 241 for start, end in spans))
 
 
 class DubTests(unittest.TestCase):

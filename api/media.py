@@ -277,8 +277,12 @@ def generate_video(payload: dict, allow_paths: bool = False):
     Longer videos are generated as shots, each continuing from the last frame
     of the previous one. ``speech`` lines replace the model's own voices with
     designed ones (Drama 3), and ``music`` adds a Bark score underneath.
+    ``upscale`` re-draws each shot at 1312x768 (SOLRICKS MiniMax-H3 upscaler).
     """
     shots = _shots(payload)
+    upscale = payload.get("upscale", False)
+    if not isinstance(upscale, bool):
+        raise InvalidRequest("upscale must be a boolean")
     lines = _speech_lines(payload)
     music_prompt = optional_text(payload, "music")
     seed = optional_int(payload, "seed", 42, 0, 2**32 - 1)
@@ -313,6 +317,13 @@ def generate_video(payload: dict, allow_paths: bool = False):
                 prompt, workdir / f"shot{index}.mp4", seconds=seconds, first=first,
                 last=last if index == len(shots) - 1 else None, seed=seed + index,
             ))
+        if upscale:
+            for index, (clip, (_, seconds)) in enumerate(zip(list(clips), shots)):
+                _stage(
+                    f"upscaling shot {index + 1}/{len(shots)} to {video.UPSCALED_WIDTH}x{video.UPSCALED_HEIGHT} "
+                    f"(MiniMax-H3 upscaler, about {video.estimate_upscale_minutes(seconds)} min)"
+                )
+                clips[index] = video.upscale(clip, workdir / f"shot{index}-upscaled.mp4", seed=seed + index)
         result = av.concat(clips, workdir / "video.mp4")
 
         if lines:

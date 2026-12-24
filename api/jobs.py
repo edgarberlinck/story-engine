@@ -58,7 +58,7 @@ class Job:
 def describe(payload: dict) -> str:
     """One log line about a request, without image data."""
     parts = []
-    for key in ("name", "prompt", "text", "music", "duration", "preset", "language", "seed"):
+    for key in ("name", "prompt", "text", "music", "upscale", "duration", "preset", "language", "seed"):
         value = payload.get(key)
         if value is not None:
             text = str(value)

@@ -11,7 +11,7 @@ whoever asked**.
 |-------------|--------|--------|
 | `character` | PNG    | FLUX.2 Klein, from text and optionally a reference image |
 | `scene`     | PNG    | FLUX.2 Klein, conditioned on a scene reference and/or named character sheets |
-| `video`     | MP4    | MiniMax-H3 (MLX): picture and native sound (effects, ambience, dialogue), up to 60 s in shots; optional dubbed dialogue (Drama 3, aligned with Whisper small) and music (Bark) |
+| `video`     | MP4    | MiniMax-H3 (MLX): picture and native sound (effects, ambience, dialogue), up to 60 s in shots; optional dubbed dialogue (Drama 3, aligned with Whisper small), music (Bark) and 1312x768 upscale (SOLRICKS MiniMax-H3 upscaler) |
 | `voice`     | WAV    | Qwen3-TTS VoiceDesign designs the voice, Fish Audio Drama 3 performs it (inline cues like `[sighs]`) |
 | `sound`     | WAV    | Suno Bark: music beds (vocals removed with demucs) and sound effects |
 
@@ -83,7 +83,7 @@ own virtualenvs.
 - `generators/`: model backends (`image`, `video`, `audio`, `sound`, `dub`, `av`)
 - `models.py`: registry of the models in use (also read by `scripts/install.py` and `dev/models-ui`)
 - `service/`: the `story-engine` CLI, launchd agent, environment setup, updates and agent integration
-- `scripts/`: model downloads, isolated-env wrappers, release versioning, the Drama 3 runner and the H3 encoder preparation
+- `scripts/`: model downloads, isolated-env wrappers, release versioning, the Drama 3 runner, the H3 encoder preparation and the H3 upscaler
 - `install.sh`, `.github/workflows/release.yml`: installer and release pipeline
 
 ## License
