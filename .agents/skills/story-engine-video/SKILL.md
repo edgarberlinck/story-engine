@@ -1,26 +1,31 @@
 ---
 name: story-engine-video
-description: Animate a scene into a short MP4 with the local Story Engine (Cosmos 3), optionally with a designed voice that is lip-synced and with ambient sound. Use when asked to animate an image or characters, or to make a talking or sound clip.
+description: Generate a video with sound (MiniMax-H3) with the local Story Engine, from a prompt and optionally a first-frame image, character sheets, dubbed dialogue and background music. Use when asked to animate an image or characters, or to make a clip with dialogue, sound effects or music.
 ---
 
 # Story Engine: video
 
-Operation `video` returns an 832x480 MP4 with 2 s of motion animated by Cosmos 3, optionally with sound.
+Operation `video` returns a 768x448, 24 fps MP4. MiniMax-H3 generates the picture and its sound together: sound effects and ambience described in the prompt, and dialogue written in quotes is spoken (any language).
 
 | Field | Required | Notes |
 |---|---|---|
-| `prompt` | yes | Motion and action: "Joana waves and smiles, slow camera push-in" |
-| `reference` | one of these | Start frame. When given, `characters` is ignored |
-| `characters` | one of these | `{name, image}` sheets. A start frame is composed from them first |
-| `speech` | no | `{text, voice, language?="English", lip_sync?=true}`. `voice` describes the voice ("warm Brazilian woman in her 30s") |
-| `sound` | no | Ambient sound or effects mixed underneath ("busy cafe, cups clinking") |
+| `prompt` | yes, unless `shots` | Action, camera, sounds and quoted dialogue: `Joana waves at the camera, street market noise. Joana says: "Oi, Marcão!"` |
+| `duration` | no | Seconds, 5-60 (default 10). Over 15 s, split into equal shots that continue from each other |
+| `shots` | instead of `prompt` | Up to 4 `{prompt, duration}` (5-15 s each), one prompt per shot, each continuing from the previous last frame |
+| `reference` | no | First frame (scaled and center-cropped to 768x448) |
+| `end_reference` | no | Last frame of the video |
+| `characters` | no | `{name, image}` sheets. With them, a first frame is composed from the sheets (and `reference`, if given). Name the characters in the prompt |
+| `speech` | no | Up to 8 lines `[{text, voice, language?="English"}]` in speaking order. Each is spoken in a voice designed from `voice` ("warm Brazilian woman in her 30s"; the same description gives the same voice) and dubbed where the characters talk. `text` may carry cues such as `[laughs]` |
+| `music` | no | Background music description ("playful jazzy office comedy music"), ducked under the dialogue |
 | `seed` | no | Reproducibility |
 
-Lip sync re-renders the largest face. It needs a clearly visible face of at least about 50x80 px in every frame. Use `lip_sync: false` for wide shots, narration or off-screen speakers. With speech, the clip loops or trims to the speech length.
+Without `speech`, the voices are H3's own. With `speech` on a single shot, lines that are not quoted in the prompt are appended so mouths move. With `shots`, quote each shot's lines in its prompt.
 
-Timing (Apple M-series): the start frame takes about 15 s, Cosmos about 7 min, lip sync about 4-5 min per second of speech, and sound about 1.5 min. A clip with "Olá, tudo bom?" took about 16 min. Tell the user before starting. With MCP, expect a `job_id` and keep polling `job(job_id)`. With REST, always use `POST /jobs/video`.
+Limits: one request is at most 60 s. For longer videos, make several requests (use a frame from the previous result, or `characters`, as the next `reference`) and join them; drift grows with each continued shot, so re-anchor with character sheets.
 
-MCP: `video(prompt="Joana waves at the camera", reference="/abs/frame.png", speech={"text": "Olá, tudo bom?", "voice": "warm Brazilian woman", "language": "Portuguese"}, sound="quiet cafe ambience", output_path="/abs/out/")`
+Timing (Apple M5 Pro): about 2 minutes of generation per second of video (a 10 s clip takes about 20 min; the first video also prepares the text encoder). Dubbing adds about 1 min per line, music 2-3 min. Tell the user before starting. With MCP, expect a `job_id` and keep polling `job(job_id)`. With REST, always use `POST /jobs/video`.
+
+MCP: `video(prompt="Joana waves at the camera in a busy market. Joana says: \"Oi, Marcão!\"", duration=10, reference="/abs/frame.png", speech=[{"text": "Oi, Marcão!", "voice": "warm Brazilian woman", "language": "Portuguese"}], music="light acoustic guitar", output_path="/abs/out/")`
 
 ## How to call it
 

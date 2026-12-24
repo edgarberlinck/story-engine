@@ -1,0 +1,13 @@
+# Isolated Apple Silicon MLX runtime for MiniMax-H3 video (.venv-minimax).
+# The minimax-h3-mac sources (vendor/minimax-h3-mac) are installed on top.
+mlx==0.33.0
+mlx-vlm==0.8.6
+numpy==2.5.5
+pillow==13.0.0
+safetensors==0.8.0
+huggingface_hub==2.8.0
+tokenizers==0.23.3
+transformers==5.27.1
+# Qwen3-VL's image processor, needed for keyframe (image) conditioning.
+torch==2.16.0
+torchvision==0.29.2

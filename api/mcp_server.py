@@ -42,12 +42,14 @@ class Character(BaseModel):
 
 
 class Speech(BaseModel):
-    text: str = Field(description="Words the character says")
-    voice: str = Field(description="Natural-language description of the voice")
+    text: str = Field(description="One spoken line; may carry cues such as [sighs] or [laughs]")
+    voice: str = Field(description="Natural-language description of the speaker's voice")
     language: str = "English"
-    lip_sync: bool = Field(
-        True, description="Lip-sync the most prominent face; needs a visible face"
-    )
+
+
+class Shot(BaseModel):
+    prompt: str = Field(description="What happens in this shot, with dialogue in quotes")
+    duration: float = Field(10, description="Seconds, 5-15")
 
 
 OUTPUT_HELP = (
@@ -114,8 +116,9 @@ def _inline_image(value):
 
 def _inline_files(payload: dict) -> dict:
     payload = dict(payload)
-    if "reference" in payload:
-        payload["reference"] = _inline_image(payload["reference"])
+    for key in ("reference", "end_reference"):
+        if key in payload:
+            payload[key] = _inline_image(payload[key])
     if isinstance(payload.get("characters"), list):
         payload["characters"] = [
             {**c, "image": _inline_image(c.get("image"))} if isinstance(c, dict) else c
@@ -184,17 +187,16 @@ async def character(
     prompt: str,
     name: str | None = None,
     reference: str | None = None,
-    model: str | None = None,
+    seed: int | None = None,
     output_path: OutputPath = None,
     wait_seconds: WaitSeconds = DEFAULT_WAIT_SECONDS,
 ) -> dict:
-    """Generate a multi-view character sheet (PNG).
+    """Generate a multi-view character sheet (PNG) with FLUX.2 Klein.
 
-    Without a reference: text-to-image with flux_dev (or flux_klein).
-    With a reference image (absolute path, base64 or data URL): flux_klein
+    With a reference image (absolute path, base64 or data URL), the sheet
     keeps the referenced character's identity.
     """
-    payload = {"prompt": prompt, "name": name, "reference": reference, "model": model}
+    payload = {"prompt": prompt, "name": name, "reference": reference, "seed": seed}
     return await _submit("character", payload, output_path, wait_seconds)
 
 
@@ -222,27 +224,35 @@ async def scene(
 
 @mcp.tool()
 async def video(
-    prompt: str,
+    prompt: str | None = None,
+    duration: float | None = None,
+    shots: list[Shot] | None = None,
     reference: str | None = None,
+    end_reference: str | None = None,
     characters: list[Character] | None = None,
-    speech: Speech | None = None,
-    sound: str | None = None,
+    speech: list[Speech] | None = None,
+    music: str | None = None,
     seed: int | None = None,
     output_path: OutputPath = None,
     wait_seconds: WaitSeconds = DEFAULT_WAIT_SECONDS,
 ) -> dict:
-    """Animate a scene into an 832x480 MP4 (Cosmos 3), optionally with sound.
+    """Generate a 768x448 MP4 with native sound (MiniMax-H3): action, dialogue, foley.
 
-    ``reference`` is the start frame; without it one is composed from the
-    character sheets. ``speech`` adds a designed voice, lip-synced by default
-    (the clip loops to the speech length). ``sound`` describes ambient sound or
-    effects mixed underneath. Takes 10-35 minutes: expect a job id and poll
-    job(job_id).
+    Describe the scene in ``prompt``, with dialogue in quotes; ``duration`` is
+    5-60 s (default 10; over 15 s it is split into continuing shots). Or give
+    ``shots`` (prompt + 5-15 s each, up to 4) to direct each part. ``reference``
+    is the first frame; with ``characters`` the first frame is composed from
+    their sheets (and the reference). ``end_reference`` is the last frame.
+    ``speech`` re-voices the dialogue, in order, with designed voices (Drama 3);
+    ``music`` describes background music (Bark). Takes about 2 minutes per
+    second of video: expect a job id and poll job(job_id).
     """
     payload = {
-        "prompt": prompt, "reference": reference, "sound": sound, "seed": seed,
+        "prompt": prompt, "duration": duration, "reference": reference,
+        "end_reference": end_reference, "music": music, "seed": seed,
+        "shots": [s.model_dump() for s in shots] if shots else None,
         "characters": [c.model_dump() for c in characters] if characters else None,
-        "speech": speech.model_dump() if speech else None,
+        "speech": [line.model_dump() for line in speech] if speech else None,
     }
     return await _submit("video", payload, output_path, wait_seconds)
 
@@ -252,12 +262,39 @@ async def voice(
     text: str,
     prompt: str,
     language: str = "English",
+    seed: int = 42,
     output_path: OutputPath = None,
     wait_seconds: WaitSeconds = DEFAULT_WAIT_SECONDS,
 ) -> dict:
-    """Speak ``text`` in a new voice designed from ``prompt`` (WAV)."""
-    payload = {"text": text, "prompt": prompt, "language": language}
+    """Speak ``text`` in a new voice designed from ``prompt`` (WAV).
+
+    ``text`` may carry inline delivery cues such as ``[sighs]``, ``[laughs]`` or
+    ``[whispers]`` where they should happen. Change ``seed`` for another take.
+    """
+    payload = {"text": text, "prompt": prompt, "language": language, "seed": seed}
     return await _submit("voice", payload, output_path, wait_seconds)
+
+
+@mcp.tool()
+async def sound(
+    prompt: str,
+    music: bool = False,
+    duration: float | None = None,
+    preset: str | None = None,
+    seed: int = 42,
+    output_path: OutputPath = None,
+    wait_seconds: WaitSeconds = DEFAULT_WAIT_SECONDS,
+) -> dict:
+    """Generate music or a sound effect (WAV) with Suno Bark.
+
+    With ``music``: ``prompt`` describes instrumental music (e.g. "soft bossa
+    nova guitar"), vocals are removed and ``duration`` (1-120 s) loops it.
+    Otherwise ``prompt`` is what Bark voices: non-verbal cues like [laughs],
+    [sighs], [gasps], [clears throat] and short exclamations, about 13 s at
+    most, in the voice of ``preset`` (e.g. v2/en_speaker_6, v2/pt_speaker_0).
+    """
+    payload = {"prompt": prompt, "music": music, "duration": duration, "preset": preset, "seed": seed}
+    return await _submit("sound", payload, output_path, wait_seconds)
 
 
 @mcp.tool()
@@ -279,7 +316,7 @@ def run_stdio() -> None:
     """Serve MCP on a private copy of stdout.
 
     File descriptor 1 is pointed at stderr so prints and model subprocesses
-    (Cosmos, LatentSync, ffmpeg) can never corrupt the protocol stream.
+    (MiniMax-H3, Drama 3, ffmpeg) can never corrupt the protocol stream.
     """
     from mcp.server.stdio import stdio_server
 

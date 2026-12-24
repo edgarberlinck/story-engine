@@ -3,34 +3,34 @@
 ![License](https://img.shields.io/badge/license-CC%20BY--NC%204.0-blue.svg)
 
 Local media generation for other models and agents. Ask for a character sheet,
-a scene, a video or a voice, pass a prompt plus reference images, and get the
+a scene, a video, a voice or a sound, pass a prompt plus reference images, and get the
 file back. There are no projects or stored state: **generate it, hand it to
 whoever asked**.
 
 | Operation   | Output | Models |
 |-------------|--------|--------|
-| `character` | PNG    | FLUX.1-dev (text only) or FLUX.2 Klein (with a reference image) |
+| `character` | PNG    | FLUX.2 Klein, from text and optionally a reference image |
 | `scene`     | PNG    | FLUX.2 Klein, conditioned on a scene reference and/or named character sheets |
-| `video`     | MP4    | Cosmos 3 Nano (MLX), plus optional speech (Qwen3-TTS VoiceDesign) with lip sync (LatentSync 1.6) and ambient sound (Stable Audio Open) |
-| `voice`     | WAV    | Qwen3-TTS VoiceDesign |
+| `video`     | MP4    | MiniMax-H3 (MLX): picture and native sound (effects, ambience, dialogue), up to 60 s in shots; optional dubbed dialogue (Drama 3, aligned with Whisper small) and music (Bark) |
+| `voice`     | WAV    | Qwen3-TTS VoiceDesign designs the voice, Fish Audio Drama 3 performs it (inline cues like `[sighs]`) |
+| `sound`     | WAV    | Suno Bark: music beds (vocals removed with demucs) and sound effects |
 
 Runs as a background service with an HTTP API (`http://127.0.0.1:8000`, with
 a jobs API for long videos) and an MCP server (`story-engine mcp`). The
 installer also adds the agent skills from `.agents/skills/`
-(`story-engine-character`, `-scene`, `-video`, `-voice`) and registers the MCP
+(`story-engine-character`, `-scene`, `-video`, `-voice`, `-sound`) and registers the MCP
 server in Copilot CLI and Codex. See [docs/agent-api.md](docs/agent-api.md) for
 the contract, examples, client setup and limitations.
 
 ## Install (macOS, Apple Silicon)
 
-Video runs on MLX and lip sync on MPS, so Story Engine needs an Apple Silicon
+Video runs on MLX and the other models on MPS, so Story Engine needs an Apple Silicon
 Mac. You also need [Homebrew](https://brew.sh); the installer adds `ffmpeg`,
-`python@3.12`, `python@3.10` and `rust` if they are missing.
+`python@3.12` and `rust` if they are missing.
 
 ```bash
 curl -fsSL https://github.com/edgarberlinck/story-engine/releases/latest/download/install.sh | bash
-hf auth login                # optional: gated models (FLUX.1-dev, Stable Audio Open)
-story-engine models          # download the model weights (~140 GB for all)
+story-engine models          # download the model weights (~150 GB for all)
 ```
 
 The installer downloads the source of the latest release, creates the Python
@@ -60,9 +60,8 @@ binaries; `install.sh` and `story-engine update` build from the tagged source.
 
 ## Development
 
-Requires Python 3.12+ for the main env, `python3.12` and `python3.10` for the
-isolated runtimes, `ffmpeg` on `PATH`, and a Hugging Face login for gated
-models (FLUX.1-dev, Stable Audio Open).
+Requires Python 3.12+ for the main env, `python3.12` for the isolated
+runtimes and `ffmpeg` on `PATH`.
 
 ```bash
 make install        # .venv + requirements + model weights + isolated envs
@@ -72,19 +71,19 @@ make check          # lint + tests
 make package        # source tarball of HEAD to test install.sh locally
 ```
 
-Cosmos 3 (`.venv-cosmos-mlx`) and LatentSync (`.venv-latentsync`, source in
-`vendor/LatentSync`) pin dependencies that conflict with the main env, so they
-run as subprocesses from their own virtualenvs.
+MiniMax-H3 (`.venv-minimax`, runtime source pinned and patched in `vendor/minimax-h3-mac`) and Drama 3
+(`.venv-drama`) pin dependencies that conflict with the main env, so they run as subprocesses from their
+own virtualenvs.
 
 ## Layout
 
-- `api/media.py`: request validation and orchestration for the four operations
+- `api/media.py`: request validation and orchestration for the five operations
 - `api/server.py`, `api/mcp_server.py`, `api/jobs.py`: HTTP and MCP surfaces over a shared job queue
 - `.agents/skills/`: skills for Copilot, Codex, Claude Code, opencode
-- `generators/`: model backends (`image`, `video`, `audio`, `lipsync`, `av`)
+- `generators/`: model backends (`image`, `video`, `audio`, `sound`, `dub`, `av`)
 - `models.py`: registry of the models in use (also read by `scripts/install.py` and `dev/models-ui`)
 - `service/`: the `story-engine` CLI, launchd agent, environment setup, updates and agent integration
-- `scripts/`: model downloads, isolated-env wrappers, release versioning and the Cosmos/LatentSync runners
+- `scripts/`: model downloads, isolated-env wrappers, release versioning, the Drama 3 runner and the H3 encoder preparation
 - `install.sh`, `.github/workflows/release.yml`: installer and release pipeline
 
 ## License

@@ -1,0 +1,16 @@
+diff --git a/minimax_h3_mlx/text_encoder.py b/minimax_h3_mlx/text_encoder.py
+index f7d7a1f..49cb7cf 100644
+--- a/minimax_h3_mlx/text_encoder.py
++++ b/minimax_h3_mlx/text_encoder.py
+@@ -442,7 +442,10 @@ class MiniMaxH3TextEncoder:
+             )
+             inputs_embeds = self.language.embed_tokens(input_ids)
+             image_mask = input_ids == self.image_token_id
+-            inputs_embeds = mx.where(image_mask[..., None], hidden.astype(inputs_embeds.dtype)[None], inputs_embeds)
++            positions = mx.array(np.flatnonzero(np.array(image_mask[0])).astype(np.int32))
++            if positions.size != hidden.shape[0]:
++                raise ValueError(f"{positions.size} image tokens but {hidden.shape[0]} vision embeddings")
++            inputs_embeds[:, positions] = hidden.astype(inputs_embeds.dtype)[None]
+             visual_pos_masks = image_mask
+ 
+         # Qwen3-VL's 3D M-RoPE index, derived from the vision-start/pad token ids.

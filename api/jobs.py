@@ -58,20 +58,27 @@ class Job:
 def describe(payload: dict) -> str:
     """One log line about a request, without image data."""
     parts = []
-    for key in ("name", "prompt", "text", "sound", "language", "model", "seed"):
+    for key in ("name", "prompt", "text", "music", "duration", "preset", "language", "seed"):
         value = payload.get(key)
         if value is not None:
             text = str(value)
             parts.append(f"{key}={text[:80] + '…' if len(text) > 80 else text!r}")
-    if payload.get("reference") is not None:
-        parts.append("reference=<image>")
+    for key in ("reference", "end_reference"):
+        if payload.get(key) is not None:
+            parts.append(f"{key}=<image>")
+    shots = payload.get("shots")
+    if isinstance(shots, list):
+        parts.append(f"shots={len(shots)}")
     characters = payload.get("characters")
     if isinstance(characters, list):
         names = [c.get("name", "?") for c in characters if isinstance(c, dict)]
         parts.append(f"characters={names}")
     speech = payload.get("speech")
     if isinstance(speech, dict):
-        parts.append(f"speech={str(speech.get('text', ''))[:80]!r} lip_sync={speech.get('lip_sync', True)}")
+        speech = [speech]
+    if isinstance(speech, list):
+        texts = [str(line.get("text", ""))[:40] for line in speech if isinstance(line, dict)]
+        parts.append(f"speech={texts}")
     return " ".join(parts)
 
 

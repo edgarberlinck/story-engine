@@ -1,19 +1,20 @@
 ---
 name: story-engine-voice
-description: Speak a text in a new voice designed from a natural-language description, producing a WAV with the local Story Engine (Qwen3-TTS VoiceDesign). Use when asked for narration, dialogue lines or a character voice.
+description: Speak a text in a new voice designed from a natural-language description, producing a WAV with the local Story Engine (Qwen3-TTS VoiceDesign + Fish Audio Drama 3). Use when asked for narration, dialogue lines or a character voice.
 ---
 
 # Story Engine: voice
 
-Operation `voice` returns a 24 kHz mono WAV in about 5-10 s.
+Operation `voice` returns a mono WAV (44.1 kHz with Drama 3) in under a minute.
 
 | Field | Required | Notes |
 |---|---|---|
-| `text` | yes | Words to speak |
+| `text` | yes | Words to speak, with optional inline delivery cues such as `[sighs]`, `[laughs]`, `[whispers]` where they should happen |
 | `prompt` | yes | Voice description: gender, age, accent, tone, pace |
 | `language` | no | Default "English". For example Portuguese, Spanish, Chinese, Japanese |
+| `seed` | no | Default 42. Change it for another take |
 
-The voice is designed anew on every call, so the same prompt can sound slightly different. To give a character spoken lines in a clip, use the `speech` field of the `video` operation instead.
+Qwen3-TTS designs the voice from `prompt`; Fish Audio Drama 3 clones it and performs `text`. Without Drama 3 installed, Qwen3-TTS speaks the text and cues are dropped. The voice is designed anew on every call, so the same prompt can sound slightly different. To give a character spoken lines in a clip, use the `speech` field of the `video` operation instead.
 
 MCP: `voice(text="Olá, tudo bom?", prompt="calm Brazilian man, deep voice", language="Portuguese", output_path="/abs/out/")`
 

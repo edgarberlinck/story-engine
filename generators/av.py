@@ -1,4 +1,4 @@
-"""ffmpeg helpers for combining video and audio tracks."""
+"""ffmpeg helpers: frames, concatenation and soundtrack mixing."""
 
 import json
 import subprocess
@@ -6,63 +6,89 @@ from pathlib import Path
 
 from generators.common import ffmpeg
 
+SAMPLE_RATE = 44100
+LOUDNESS = "loudnorm=I=-16:TP=-1.5"
+TRIM_SILENCE = (
+    "silenceremove=start_periods=1:start_threshold=-45dB,areverse,"
+    "silenceremove=start_periods=1:start_threshold=-45dB,areverse"
+)
+VIDEO_CODEC = ["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p"]
+AUDIO_CODEC = ["-c:a", "aac", "-b:a", "192k", "-ar", str(SAMPLE_RATE)]
+
+
+def _run(*args) -> None:
+    subprocess.run([ffmpeg(), "-y", "-loglevel", "error", "-nostdin", *map(str, args)], check=True)
+
+
+def _probe(*args) -> str:
+    ffprobe = Path(ffmpeg()).with_name("ffprobe")
+    return subprocess.run(
+        [str(ffprobe), "-v", "error", *map(str, args)], check=True, capture_output=True, text=True
+    ).stdout
+
 
 def duration(path: Path) -> float:
-    """Media duration in seconds (via ffprobe next to ffmpeg)."""
-    ffprobe = Path(ffmpeg()).with_name("ffprobe")
-    result = subprocess.run(
-        [str(ffprobe), "-v", "error", "-show_entries", "format=duration",
-         "-of", "json", str(path)],
-        check=True, capture_output=True, text=True,
-    )
-    return float(json.loads(result.stdout)["format"]["duration"])
+    """Media duration in seconds."""
+    return float(json.loads(_probe("-show_entries", "format=duration", "-of", "json", path))["format"]["duration"])
 
 
-def add_audio(
-    video: Path, output: Path, *, speech: Path | None = None,
-    sound: Path | None = None, sound_volume: float = 0.35, loop_video: bool = False,
-) -> Path:
-    """Write ``video`` with speech and/or ambient sound as its audio track.
+def has_audio(path: Path) -> bool:
+    return bool(_probe("-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path).strip())
 
-    Without ``loop_video`` the output keeps the video's length. With it, the
-    video repeats until the speech ends. Existing audio in ``video`` (e.g. the
-    lip-synced speech) is kept and mixed with ``sound``.
-    """
-    tracks = [(0, 1.0)] if _has_audio(video) else []
-    extra = [(path, volume) for path, volume in ((speech, 1.0), (sound, sound_volume)) if path]
-    tracks += [(index, volume) for index, (_, volume) in enumerate(extra, start=1)]
-    if not tracks:
-        raise ValueError("No audio to add")
 
-    if loop_video and speech is not None:
-        length = duration(speech)
-    else:
-        length = duration(video)
-    graph = ";".join(
-        [f"[{index}:a]volume={volume}[a{index}]" for index, volume in tracks]
-        + ["".join(f"[a{index}]" for index, _ in tracks)
-           + f"amix=inputs={len(tracks)}:duration=longest:normalize=0[aout]"]
-    )
-    command = [ffmpeg(), "-y", "-loglevel", "error", "-nostdin"]
-    command += ["-stream_loop", "-1"] if loop_video else []
-    command += ["-i", str(video)]
-    for path, _ in extra:
-        command += ["-i", str(path)]
-    command += [
-        "-filter_complex", graph, "-map", "0:v", "-map", "[aout]",
-        "-t", f"{length:.3f}",
-        "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "192k", str(output),
-    ]
-    subprocess.run(command, check=True)
+def last_frame(video: Path, output: Path) -> Path:
+    """Save the final frame of ``video`` as an image."""
+    _run("-sseof", "-0.5", "-i", video, "-update", "1", "-q:v", "1", output)
     return output
 
 
-def _has_audio(path: Path) -> bool:
-    ffprobe = Path(ffmpeg()).with_name("ffprobe")
-    result = subprocess.run(
-        [str(ffprobe), "-v", "error", "-select_streams", "a",
-         "-show_entries", "stream=index", "-of", "csv=p=0", str(path)],
-        check=True, capture_output=True, text=True,
+def concat(clips: list[Path], output: Path) -> Path:
+    """Join clips with identical size and frame rate, video and audio."""
+    if len(clips) == 1:
+        return clips[0]
+    inputs = [arg for clip in clips for arg in ("-i", clip)]
+    streams = "".join(f"[{index}:v][{index}:a]" for index in range(len(clips)))
+    graph = f"{streams}concat=n={len(clips)}:v=1:a=1[v][a]"
+    _run(*inputs, "-filter_complex", graph, "-map", "[v]", "-map", "[a]", *VIDEO_CODEC, *AUDIO_CODEC, output)
+    return output
+
+
+def extract_audio(video: Path, output: Path) -> Path:
+    """The audio track as 44.1 kHz stereo WAV."""
+    _run("-i", video, "-vn", "-ac", "2", "-ar", SAMPLE_RATE, output)
+    return output
+
+
+def prepare_line(speech: Path, output: Path, tempo: float = 1.0) -> Path:
+    """Trim the silence around a spoken line, optionally speed it up, as 44.1 kHz stereo."""
+    chain = TRIM_SILENCE + (f",atempo={tempo:.4f}" if tempo != 1.0 else "")
+    _run("-i", speech, "-af", chain, "-ac", "2", "-ar", SAMPLE_RATE, output)
+    return output
+
+
+def replace_audio(video: Path, audio: Path, output: Path) -> Path:
+    """Use ``audio`` (loudness-normalized) as the soundtrack of ``video``."""
+    _run(
+        "-i", video, "-i", audio, "-map", "0:v", "-map", "1:a",
+        "-af", LOUDNESS, "-c:v", "copy", *AUDIO_CODEC, "-t", f"{duration(video):.3f}", output,
     )
-    return bool(result.stdout.strip())
+    return output
+
+
+def add_music(video: Path, music: Path, output: Path, volume: float = 0.3) -> Path:
+    """Mix ``music`` under the video's own audio, ducking it while that audio is loud."""
+    to_stereo = f"aresample={SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo"
+    if has_audio(video):
+        graph = (
+            f"[0:a]{to_stereo},asplit=2[main][key];"
+            f"[1:a]{to_stereo},volume={volume}[bed];"
+            "[bed][key]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=400[ducked];"
+            f"[main][ducked]amix=inputs=2:duration=first:normalize=0,{LOUDNESS}[a]"
+        )
+    else:
+        graph = f"[1:a]{to_stereo},volume={volume},{LOUDNESS}[a]"
+    _run(
+        "-i", video, "-i", music, "-filter_complex", graph, "-map", "0:v", "-map", "[a]",
+        "-c:v", "copy", *AUDIO_CODEC, "-t", f"{duration(video):.3f}", output,
+    )
+    return output

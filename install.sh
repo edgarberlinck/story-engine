@@ -30,7 +30,6 @@ missing=()
 command -v ffmpeg >/dev/null || missing+=(ffmpeg)
 command -v git >/dev/null || missing+=(git)
 command -v python3.12 >/dev/null || missing+=(python@3.12)
-command -v python3.10 >/dev/null || missing+=(python@3.10)
 command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ] || missing+=(rust)
 if [ ${#missing[@]} -gt 0 ]; then
   say "Installing ${missing[*]} with Homebrew"

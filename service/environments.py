@@ -13,9 +13,9 @@ from pathlib import Path
 from generators.common import DATA_DIR, ROOT
 
 MARKER = ".story-engine-requirements"
-LATENTSYNC_REPO = "https://github.com/jadnohra/LatentSync.git"
-LATENTSYNC_COMMIT = "e10d0870f3f055368d9ce629341e640dbe415b56"
-LATENTSYNC_PREINSTALL = ("Cython", "numpy==1.26.4")
+MINIMAX_REPO = "https://github.com/Argus-AiTeam/minimax-h3-mac.git"
+MINIMAX_COMMIT = "3fcc9f8c557cf353400b1acf737b985e524a509f"
+MINIMAX_PATCH = ROOT / "service" / "patches" / "minimax-h3-image-embeds.patch"
 
 
 def run(*command, cwd: Path | None = None) -> None:
@@ -29,12 +29,21 @@ def find_python(version: str) -> str:
     return python
 
 
-def ensure_env(env: Path, base_python: str, requirements: Path, preinstall: tuple = ()) -> bool:
-    """Create ``env`` and install ``requirements`` unless already up to date."""
+def require_apple_silicon(runtime: str) -> None:
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        raise SystemExit(f"{runtime} requires an Apple Silicon Mac.")
+
+
+def ensure_env(env: Path, base_python: str, requirements: Path, editable: Path | None = None,
+               extra_fingerprint: bytes = b"") -> bool:
+    """Create ``env`` and install ``requirements`` unless already up to date.
+
+    ``editable`` is a source tree installed on top, without its dependencies.
+    """
     python = env / "bin" / "python"
     marker = env / MARKER
     fingerprint = hashlib.sha256(
-        requirements.read_bytes() + " ".join(preinstall).encode()
+        requirements.read_bytes() + str(editable or "").encode() + extra_fingerprint
     ).hexdigest()
     if python.is_file() and marker.is_file() and marker.read_text() == fingerprint:
         print(f"✓ {env.name} is up to date")
@@ -44,53 +53,49 @@ def ensure_env(env: Path, base_python: str, requirements: Path, preinstall: tupl
         run(base_python, "-m", "venv", env)
     marker.unlink(missing_ok=True)
     run(python, "-m", "pip", "install", "--quiet", "--upgrade", "pip")
-    if preinstall:
-        run(python, "-m", "pip", "install", "--quiet", *preinstall)
     run(python, "-m", "pip", "install", "--quiet", "-r", requirements)
+    if editable:
+        run(python, "-m", "pip", "install", "--quiet", "--no-deps", "-e", editable)
     marker.write_text(fingerprint)
     return True
+
+
+def checkout(source: Path, repo: str, commit: str) -> None:
+    """Clone ``repo`` into ``source`` at ``commit``, discarding local changes."""
+    if not (source / ".git").is_dir():
+        source.parent.mkdir(parents=True, exist_ok=True)
+        run("git", "clone", "--quiet", repo, source)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=source, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    if head != commit:
+        run("git", "fetch", "--quiet", "origin", commit, cwd=source)
+    run("git", "checkout", "--quiet", "--force", commit, cwd=source)
 
 
 def setup_main() -> None:
     ensure_env(DATA_DIR / ".venv", find_python("3.12"), ROOT / "requirements.txt")
 
 
-def setup_cosmos() -> None:
-    if platform.system() != "Darwin" or platform.machine() != "arm64":
-        raise SystemExit("Cosmos MLX requires an Apple Silicon Mac.")
+def setup_drama() -> None:
+    require_apple_silicon("Drama 3 MLX")
+    ensure_env(DATA_DIR / ".venv-drama", find_python("3.12"), ROOT / "requirements-drama.txt")
+
+
+def setup_minimax() -> None:
+    require_apple_silicon("MiniMax-H3 MLX")
+    source = DATA_DIR / "vendor" / "minimax-h3-mac"
+    checkout(source, MINIMAX_REPO, MINIMAX_COMMIT)
+    # Upstream broadcasts image embeddings over every token; scatter them into
+    # the image-token positions instead so keyframe conditioning works.
+    run("git", "apply", MINIMAX_PATCH, cwd=source)
     ensure_env(
-        DATA_DIR / ".venv-cosmos-mlx", find_python("3.12"), ROOT / "requirements-cosmos-mlx.txt"
-    )
-
-
-def setup_latentsync() -> None:
-    source = DATA_DIR / "vendor" / "LatentSync"
-    if not (source / ".git").is_dir():
-        source.parent.mkdir(parents=True, exist_ok=True)
-        run("git", "clone", "--quiet", LATENTSYNC_REPO, source)
-    head = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=source, capture_output=True, text=True, check=True
-    ).stdout.strip()
-    if head != LATENTSYNC_COMMIT:
-        run("git", "fetch", "--quiet", "origin", LATENTSYNC_COMMIT, cwd=source)
-        run("git", "checkout", "--quiet", LATENTSYNC_COMMIT, cwd=source)
-
-    # The upstream scripts load weights from ./checkpoints. The weights may be
-    # downloaded later (story-engine models), so the link can dangle for now.
-    weights = DATA_DIR / "models" / "lip_sync" / "latentsync_1_6"
-    checkpoints = source / "checkpoints"
-    if checkpoints.is_symlink() and Path(checkpoints.readlink()) != weights:
-        checkpoints.unlink()
-    if not checkpoints.is_symlink() and not checkpoints.exists():
-        checkpoints.symlink_to(weights, target_is_directory=True)
-
-    ensure_env(
-        DATA_DIR / ".venv-latentsync", find_python("3.10"),
-        ROOT / "requirements-latentsync.txt", LATENTSYNC_PREINSTALL,
+        DATA_DIR / ".venv-minimax", find_python("3.12"), ROOT / "requirements-minimax.txt",
+        editable=source, extra_fingerprint=MINIMAX_COMMIT.encode(),
     )
 
 
 def setup_all() -> None:
     setup_main()
-    setup_cosmos()
-    setup_latentsync()
+    setup_drama()
+    setup_minimax()

@@ -79,19 +79,15 @@ class InputTests(unittest.TestCase):
 
 
 class OperationTests(unittest.TestCase):
-    def test_character_without_reference_uses_flux_dev(self):
+    def test_character_uses_klein_with_or_without_reference(self):
         with mock.patch("generators.image.text_to_image", side_effect=fake_image) as t2i:
             data, content_type = media.generate_character({"prompt": "a knight", "name": "Ada"})
         self.assertEqual((data, content_type), (b"png", "image/png"))
-        self.assertEqual(t2i.call_args.kwargs["model"], "flux_dev")
         self.assertIn("Character design sheet for Ada: a knight", t2i.call_args.args[0])
-
-    def test_character_with_reference_uses_klein(self):
         with mock.patch("generators.image.image_from_references", side_effect=fake_image) as refs:
-            media.generate_character({"prompt": "a knight", "reference": png_base64()})
+            media.generate_character({"prompt": "a knight", "reference": png_base64(), "seed": 3})
         self.assertEqual(len(refs.call_args.args[1]), 1)
-        with self.assertRaisesRegex(media.InvalidRequest, "flux_klein"):
-            media.generate_character({"prompt": "x", "reference": png_base64(), "model": "flux_dev"})
+        self.assertEqual(refs.call_args.kwargs["seed"], 3)
 
     def test_scene_requires_an_image_and_passes_all_references(self):
         with self.assertRaisesRegex(media.InvalidRequest, "reference and/or characters"):
@@ -104,47 +100,82 @@ class OperationTests(unittest.TestCase):
             })
         self.assertEqual(len(refs.call_args.args[1]), 3)
 
-    def test_video_composes_frame_and_adds_lip_synced_speech_and_sound(self):
+    def test_video_composes_frame_then_dubs_speech_and_adds_music(self):
         with mock.patch("generators.image.image_from_references", side_effect=fake_image) as refs, \
-             mock.patch("generators.video.animate", side_effect=fake_file("video.mp4")) as animate, \
-             mock.patch("generators.audio.speak", side_effect=fake_file("speech.wav")) as speak, \
-             mock.patch("generators.lipsync.lip_sync", side_effect=fake_file("synced.mp4")) as sync, \
-             mock.patch("generators.audio.ambient_sound", side_effect=fake_file("sound.wav")) as sound, \
-             mock.patch("generators.av.duration", return_value=3.5), \
-             mock.patch("generators.av.add_audio", side_effect=fake_file("final.mp4", b"mp4")) as mix:
+             mock.patch("generators.video.animate", side_effect=fake_file("shot0.mp4")) as animate, \
+             mock.patch("generators.audio.speak", side_effect=lambda text, voice, out, **kw: out) as speak, \
+             mock.patch("generators.dub.dub", side_effect=fake_file("dubbed.mp4")) as dub, \
+             mock.patch("generators.sound.music", side_effect=fake_file("music.wav")) as music, \
+             mock.patch("generators.av.duration", return_value=10.0), \
+             mock.patch("generators.av.add_music", side_effect=fake_file("final.mp4", b"mp4")) as mix:
             data, content_type = media.generate_video({
-                "prompt": "Joana waves",
+                "prompt": "Joana waves at Marcão",
+                "reference": png_base64(),
                 "characters": [{"name": "Joana", "image": png_base64()}],
-                "speech": {"text": "Olá", "voice": "warm", "language": "Portuguese"},
-                "sound": "rain",
+                "speech": [{"text": "[laughs] Olá!", "voice": "warm", "language": "Portuguese"},
+                           {"text": "Oi", "voice": "deep"}],
+                "music": "bossa nova",
             })
         self.assertEqual((data, content_type), (b"mp4", "video/mp4"))
-        self.assertEqual(refs.call_args.kwargs["width"], 832)
-        self.assertEqual(animate.call_args.args[0].name, "frame.png")
-        self.assertEqual(speak.call_args.kwargs["language"], "Portuguese")
-        self.assertEqual(sync.call_args.args[0].name, "video.mp4")
-        self.assertEqual(sound.call_args.args[1], 3.5)
-        self.assertEqual(mix.call_args.args[0].name, "synced.mp4")
+        self.assertEqual(len(refs.call_args.args[1]), 2)
+        self.assertEqual((refs.call_args.kwargs["width"], refs.call_args.kwargs["height"]), (768, 448))
+        prompt = animate.call_args.args[0]
+        self.assertTrue(prompt.endswith('Dialogue, in order: "Olá!" "Oi"'))
+        self.assertEqual(animate.call_args.kwargs["first"].name, "frame.png")
+        self.assertEqual(animate.call_args.kwargs["seconds"], 10)
+        self.assertEqual([c.args[0] for c in speak.call_args_list], ["[laughs] Olá!", "Oi"])
+        self.assertEqual(speak.call_args_list[0].kwargs["language"], "Portuguese")
+        self.assertEqual([p.name for p in dub.call_args.args[1]], ["line0.wav", "line1.wav"])
+        self.assertEqual(dub.call_args.kwargs["texts"], ["[laughs] Olá!", "Oi"])
+        self.assertIsNone(dub.call_args.kwargs["language"])
+        self.assertEqual(music.call_args.kwargs["seconds"], 10.0)
+        self.assertEqual(mix.call_args.args[0].name, "dubbed.mp4")
 
-    def test_video_with_reference_animates_it_and_speech_without_lip_sync(self):
-        with mock.patch("generators.image.image_from_references") as refs, \
-             mock.patch("generators.video.animate", side_effect=fake_file("video.mp4")) as animate, \
-             mock.patch("generators.audio.speak", side_effect=fake_file("speech.wav")), \
-             mock.patch("generators.lipsync.lip_sync") as sync, \
-             mock.patch("generators.av.add_audio", side_effect=fake_file("spoken.mp4")) as mix:
-            media.generate_video({
-                "prompt": "pan", "reference": png_base64(),
-                "speech": {"text": "Hi", "voice": "narrator", "lip_sync": False},
+    def test_long_video_chains_shots_from_the_previous_last_frame(self):
+        def shot(prompt, output, **kwargs):
+            output.write_bytes(b"mp4")
+            return output
+
+        with mock.patch("generators.video.animate", side_effect=shot) as animate, \
+             mock.patch("generators.av.last_frame", side_effect=lambda video, out: out) as last, \
+             mock.patch("generators.av.concat", side_effect=fake_file("video.mp4", b"joined")) as concat:
+            data, _ = media.generate_video({
+                "prompt": "rain", "duration": 20, "reference": png_base64(), "end_reference": png_base64(),
             })
-        refs.assert_not_called()
-        sync.assert_not_called()
-        self.assertEqual(animate.call_args.args[0].name, "reference.png")
-        self.assertTrue(mix.call_args.kwargs["loop_video"])
+        self.assertEqual(data, b"joined")
+        calls = animate.call_args_list
+        self.assertEqual([c.kwargs["seconds"] for c in calls], [10, 10])
+        self.assertEqual(calls[0].kwargs["first"].name, "reference.png")
+        self.assertIsNone(calls[0].kwargs["last"])
+        self.assertEqual(calls[1].kwargs["first"].name, "shot1-first.png")
+        self.assertEqual(calls[1].kwargs["last"].name, "end_reference.png")
+        self.assertEqual(last.call_args.args[0].name, "shot0.mp4")
+        self.assertEqual(len(concat.call_args.args[0]), 2)
 
-    def test_video_rejects_bad_speech(self):
-        for speech in ("hi", {"text": "hi"}, {"text": "hi", "voice": "v", "lip_sync": "yes"}):
-            with self.assertRaises(media.InvalidRequest):
-                media.generate_video({"prompt": "x", "reference": png_base64(), "speech": speech})
+    def test_video_rejects_bad_requests(self):
+        bad = (
+            {"prompt": "x", "speech": "hi"},
+            {"prompt": "x", "speech": [{"text": "hi"}]},
+            {"prompt": "x", "duration": 61},
+            {"prompt": "x", "duration": 4},
+            {"prompt": "x", "shots": [{"prompt": "a", "duration": 10}]},
+            {"shots": [{"prompt": "a", "duration": 16}]},
+            {"shots": [{"prompt": "a"}] * 5},
+        )
+        for payload in bad:
+            with self.subTest(payload=payload), self.assertRaises(media.InvalidRequest):
+                media.generate_video(payload)
+
+    def test_sound_music_and_effects(self):
+        with mock.patch("generators.sound.music", side_effect=fake_file("sound.wav", b"wav")) as music:
+            data, content_type = media.generate_sound({"prompt": "bossa", "music": True, "duration": 30})
+        self.assertEqual((data, content_type), (b"wav", "audio/wav"))
+        self.assertEqual(music.call_args.kwargs["seconds"], 30)
+        with mock.patch("generators.sound.bark", side_effect=fake_file("sound.wav")) as bark:
+            media.generate_sound({"prompt": "[sighs]", "preset": "v2/en_speaker_6"})
+        self.assertEqual(bark.call_args.kwargs["preset"], "v2/en_speaker_6")
+        with self.assertRaisesRegex(media.InvalidRequest, "duration only applies to music"):
+            media.generate_sound({"prompt": "[sighs]", "duration": 3})
 
 
 def slow_voice(release, data=b"wav"):
@@ -153,6 +184,66 @@ def slow_voice(release, data=b"wav"):
         output.write_bytes(data)
         return output
     return write
+
+
+class SpeechTests(unittest.TestCase):
+    def speak(self, runtime, drama_error=None):
+        from generators import audio
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "speech.wav"
+
+            def drama(command, check):
+                if drama_error:
+                    raise drama_error
+                Path(command[command.index("--output") + 1]).write_bytes(b"wav")
+
+            with mock.patch.object(audio, "_drama_runtime", return_value=runtime), \
+                 mock.patch.object(audio, "_design_voice", side_effect=lambda text, voice, out, lang: out) as design, \
+                 mock.patch("subprocess.run", side_effect=drama) as run:
+                result = audio.speak("[sighs] Tá foda, bicho.", "tired man", output,
+                                     language="Portuguese", seed=7)
+            return result, output, design, run
+
+    def test_drama_clones_the_designed_voice_and_keeps_cues(self):
+        result, output, design, run = self.speak((Path("python"), Path("drama")))
+        sample = design.call_args.args[0]
+        self.assertTrue(sample.startswith("Oi!"))
+        self.assertEqual(design.call_args.args[1:], ("tired man", output.with_name("speech-voice.wav"), "Portuguese"))
+        command = run.call_args.args[0]
+        for flag, value in (("--text", "[sighs] Tá foda, bicho."), ("--ref-text", sample), ("--seed", "7")):
+            self.assertEqual(command[command.index(flag) + 1], value)
+        self.assertEqual(result, output)
+
+    def test_reuses_a_designed_voice_across_lines(self):
+        from generators import audio
+
+        with tempfile.TemporaryDirectory() as tmp:
+            def design(text, voice, out, lang):
+                out.write_bytes(b"wav")
+                return out
+
+            voices = {}
+            with mock.patch.object(audio, "_drama_runtime", return_value=(Path("python"), Path("drama"))), \
+                 mock.patch.object(audio, "_design_voice", side_effect=design) as designed, \
+                 mock.patch("subprocess.run", side_effect=lambda command, check: Path(
+                     command[command.index("--output") + 1]).write_bytes(b"wav")):
+                for index, voice in enumerate(("boss", "boss", "dev")):
+                    audio.speak("Oi", voice, Path(tmp) / f"l{index}.wav", voices=voices)
+        self.assertEqual([c.args[1] for c in designed.call_args_list], ["boss", "dev"])
+
+    def test_without_drama_qwen_speaks_without_cues(self):
+        result, output, design, run = self.speak(None)
+        run.assert_not_called()
+        design.assert_called_once_with("Tá foda, bicho.", "tired man", output, "Portuguese")
+
+    def test_falls_back_to_qwen_when_drama_fails(self):
+        import subprocess
+
+        error = subprocess.CalledProcessError(1, "drama")
+        result, output, design, run = self.speak((Path("python"), Path("drama")), error)
+        self.assertEqual(design.call_args.args[:3], ("Tá foda, bicho.", "tired man", output))
+        self.assertEqual(result, output)
 
 
 class HttpTests(unittest.TestCase):

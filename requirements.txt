@@ -4,6 +4,7 @@ anyio==4.14.2
 certifi==2026.7.22
 charset-normalizer==3.4.9
 click==8.4.2
+demucs==4.0.1  # separates generated speech from music and effects (dubbing, instrumental music)
 diffusers==0.39.0
 filelock==3.32.2
 fsspec==2026.7.0
@@ -37,7 +38,6 @@ soundfile==0.14.0  # WAV write for voice generation
 sympy==1.14.0
 tokenizers==0.22.2
 torch==2.13.0
-torchsde==0.2.6  # Stable Audio Open's Cosine DPM solver scheduler
 torchaudio==2.11.0
 torchvision==0.28.0
 tqdm==4.70.0
