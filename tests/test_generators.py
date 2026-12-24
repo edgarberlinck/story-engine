@@ -56,6 +56,14 @@ class DubTests(unittest.TestCase):
         self.assertEqual(dub.match_lines(words, ["Diga EU QUERO"]), [None])
         self.assertEqual(dub.match_lines([], ["Oi"]), [None])
 
+    def test_place_speeds_up_then_starts_earlier_to_fit(self):
+        self.assertEqual(dub.place(2.0, 1.5, 10.0, 0.0), (2.0, 1.0))
+        self.assertEqual(dub.place(7.0, 3.5, 10.0, 0.0), (7.0, 3.5 / 3.0))
+        start, tempo = dub.place(7.0, 4.5, 10.0, 0.0)
+        self.assertEqual(tempo, 1.25)
+        self.assertAlmostEqual(start, 6.4)
+        self.assertEqual(dub.place(7.0, 4.5, 10.0, 6.8)[0], 6.8)
+
     def test_line_starts_split_at_the_longest_pauses(self):
         segments = [(1.0, 2.0), (2.5, 3.0), (6.0, 7.0), (7.4, 8.0)]
         self.assertEqual(dub.line_starts(segments, 2), [1.0, 6.0])

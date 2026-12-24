@@ -149,16 +149,15 @@ def dub(
 
     mix = rest.astype(np.float32)
     cursor = FIRST_LINE_SECONDS
+    earliest = 0.0
     for index, line in enumerate(lines):
         start = starts[index] if starts[index] is not None else cursor
         following = next((value for value in starts[index + 1:] if value is not None), None)
-        window = (following - LINE_GAP_SECONDS if following is not None else length) - start
+        end = following - LINE_GAP_SECONDS if following is not None else length
         trimmed = av.prepare_line(line, workdir / f"{output.stem}-line{index}.wav")
-        spoken = av.duration(trimmed)
-        if window > 0 and spoken > window:
-            trimmed = av.prepare_line(
-                line, workdir / f"{output.stem}-line{index}-fast.wav", min(spoken / window, MAX_TEMPO)
-            )
+        start, tempo = place(start, av.duration(trimmed), end, earliest)
+        if tempo > 1.0:
+            trimmed = av.prepare_line(line, workdir / f"{output.stem}-line{index}-fast.wav", tempo)
         audio, rate = soundfile.read(trimmed, dtype="float32", always_2d=True)
         if rate != sample_rate:
             raise RuntimeError(f"Unexpected sample rate {rate} for a spoken line")
@@ -167,12 +166,27 @@ def dub(
         if offset < end:
             mix[offset:end] += audio[: end - offset]
         cursor = start + len(audio) / sample_rate + LINE_GAP_SECONDS
+        earliest = cursor
     peak = np.abs(mix).max()
     if peak > 1.0:
         mix /= peak
     mixed = workdir / f"{output.stem}-mix.wav"
     soundfile.write(mixed, mix, sample_rate)
     return av.replace_audio(video, mixed, output)
+
+
+def place(start: float, spoken: float, end: float, earliest: float) -> tuple[float, float]:
+    """``(start, tempo)`` for a line of ``spoken`` seconds due at ``start`` that must end by ``end``.
+
+    It is sped up to MAX_TEMPO first; if it still does not fit, it starts
+    earlier, but not before ``earliest`` (the end of the previous line).
+    """
+    window = end - start
+    if window <= 0 or spoken <= window:
+        return start, 1.0
+    tempo = min(spoken / window, MAX_TEMPO)
+    overflow = spoken / tempo - window
+    return max(earliest, start - overflow), tempo
 
 
 def _starts(
