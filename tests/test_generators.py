@@ -45,6 +45,17 @@ class DubTests(unittest.TestCase):
         self.assertEqual([(round(a, 2), round(b, 2)) for a, b in segments], [(1.0, 3.0), (5.0, 6.0)])
         self.assertEqual(dub.voice_segments(self.vocals([]), self.RATE), [])
 
+    def test_match_lines_prefers_the_clearest_take_and_keeps_order(self):
+        heard = "vogues mil esforhos ah e teyre de pra tendra de avembro o cliente espera isso ate o final de dezembro"
+        words = [(word, float(index)) for index, word in enumerate(heard.split())]
+        words += [("culpa", 30.0), ("a", 31.0), ("infra", 32.0)]
+        self.assertEqual(
+            dub.match_lines(words, ["O cliente espera isso até o final de dezembro.", "[sighs] Culpa a infra!"]),
+            [11.0, 30.0],
+        )
+        self.assertEqual(dub.match_lines(words, ["Diga EU QUERO"]), [None])
+        self.assertEqual(dub.match_lines([], ["Oi"]), [None])
+
     def test_line_starts_split_at_the_longest_pauses(self):
         segments = [(1.0, 2.0), (2.5, 3.0), (6.0, 7.0), (7.4, 8.0)]
         self.assertEqual(dub.line_starts(segments, 2), [1.0, 6.0])

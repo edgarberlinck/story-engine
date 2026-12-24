@@ -36,11 +36,18 @@ MUSIC_MODELS = {
     "bark": "suno/bark",
 }
 
+# Auxiliary speech recognition: finds where the video model speaks each line,
+# so dubbed lines land on the moving mouths.
+SPEECH_TO_TEXT_MODELS = {
+    "whisper_small": "openai/whisper-small",
+}
+
 MODEL_REGISTRIES = {
     "diffusion": DIFFUSION_MODELS,
     "text_to_video": TEXT_TO_VIDEO_MODELS,
     "text_to_speech": TEXT_TO_SPEECH_MODELS,
     "music": MUSIC_MODELS,
+    "speech_to_text": SPEECH_TO_TEXT_MODELS,
 }
 
 # Model paths (relative to the data directory)
@@ -49,6 +56,7 @@ MODEL_PATHS = {
     "text_to_video": "models/text_to_video",
     "text_to_speech": "models/text_to_speech",
     "music": "models/music",
+    "speech_to_text": "models/speech_to_text",
 }
 
 DEFAULT_MODEL_DTYPES = {
@@ -118,6 +126,14 @@ MODEL_METADATA = {
         "repo_id": "suno/bark",
         "revision": "70a8a7d34168586dc5d028fa9666aceade177992",
         "include": ["*.json", "pytorch_model.bin", "speaker_embeddings/*"],
+    },
+    "whisper_small": {
+        "name": "Whisper small",
+        "type": "speech_to_text",
+        "size": "1GB",
+        "description": "Optional: aligns dubbed lines with the speech MiniMax-H3 generated, MIT",
+        "repo_id": "openai/whisper-small",
+        "include": ["*.json", "*.txt", "model.safetensors"],
     },
 }
 

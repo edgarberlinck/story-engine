@@ -126,6 +126,8 @@ class OperationTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in speak.call_args_list], ["[laughs] Olá!", "Oi"])
         self.assertEqual(speak.call_args_list[0].kwargs["language"], "Portuguese")
         self.assertEqual([p.name for p in dub.call_args.args[1]], ["line0.wav", "line1.wav"])
+        self.assertEqual(dub.call_args.kwargs["texts"], ["[laughs] Olá!", "Oi"])
+        self.assertIsNone(dub.call_args.kwargs["language"])
         self.assertEqual(music.call_args.kwargs["seconds"], 10.0)
         self.assertEqual(mix.call_args.args[0].name, "dubbed.mp4")
 

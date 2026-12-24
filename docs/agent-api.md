@@ -46,7 +46,8 @@ ambience, and speech for dialogue written in quotes in the prompt, in any langua
    is spoken in a voice designed from `voice` (Qwen3-TTS + Drama 3; the same
    `voice` description reuses the same voice) and dubbed over H3's own speech:
    demucs separates H3's voices from its effects, and each line is placed where
-   the H3 characters start talking (sped up to 1.25x if needed to fit). With a
+   H3 says it (found by Whisper small; without it, at the start of a burst of
+   speech), sped up to 1.25x if needed to fit. With a
    single shot, lines missing from the prompt are appended as quoted dialogue so
    the mouths move. For several shots, quote each shot's lines in its prompt.
 4. **Music** (optional): a description of a music bed ("playful jazzy office
@@ -163,6 +164,7 @@ Other clients, with `SE=~/.story-engine/bin/story-engine` (use the expanded abso
 | Video (MiniMax-H3 int8 + turbo LoRA, 9 steps, 768x448) | ~2 min per second of video | ~45 GB |
 | Text encoder preparation (first video only) | a few minutes | ~30 GB disk |
 | Sound / music (Bark + demucs) | ~1-3 min | moderate |
+| Dub alignment (demucs + Whisper small, CPU) | ~15 s per shot | small |
 
 Models load per request and are released afterwards.
 

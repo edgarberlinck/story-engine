@@ -326,7 +326,11 @@ def generate_video(payload: dict, allow_paths: bool = False):
                     language=line["language"], seed=seed, voices=voices,
                 ))
             _stage("dubbing (demucs)")
-            result = dub.dub(result, spoken, workdir / "dubbed.mp4")
+            languages = {line["language"] for line in lines}
+            result = dub.dub(
+                result, spoken, workdir / "dubbed.mp4", texts=[line["text"] for line in lines],
+                language=languages.pop() if len(languages) == 1 else None,
+            )
         if music_prompt:
             from generators import sound
 

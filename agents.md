@@ -19,10 +19,10 @@ returns the generated file. There are no projects, database or saved state.
   (MiniMax-H3 via `.venv-minimax` and `vendor/minimax-h3-mac`), `audio.py`
   (Qwen3-TTS VoiceDesign designs voices, Fish Audio Drama 3 via `.venv-drama`
   performs them), `sound.py` (Suno Bark music/effects, demucs separation),
-  `dub.py` (replaces H3 speech with designed lines), `av.py` (ffmpeg).
+  `dub.py` (replaces H3 speech with designed lines, aligned with Whisper small), `av.py` (ffmpeg).
 - Official models: MiniMax-H3 (video), Drama 3 (voice), Bark (music/effects).
-  FLUX.2 Klein (images/keyframes) and Qwen3-TTS VoiceDesign (designs the voice
-  Drama 3 clones) are auxiliaries.
+  FLUX.2 Klein (images/keyframes), Qwen3-TTS VoiceDesign (designs the voice
+  Drama 3 clones) and Whisper small (optional, aligns dubbed lines) are auxiliaries.
 - `models.py`: registry of the models in use. Its layout is parsed by the Rust
   TUI in `dev/models-ui` and by `scripts/install.py`; keep the format.
 - `docs/agent-api.md`: contract, examples and limitations.
