@@ -1,0 +1,198 @@
+.TH STORY-ENGINE 1 "2026-12-25" "Story Engine" "User Commands"
+.SH NAME
+story-engine \- local media generation service for agents
+.SH SYNOPSIS
+.B story-engine
+.RI [ command ]
+.RI [ options ]
+.SH DESCRIPTION
+Story Engine generates media on this Mac for other models and agents and
+hands the file back to whoever asked. Nothing is stored: every request is a
+prompt plus optional references, and the answer is the file.
+.PP
+It runs as a launchd service with an HTTP API (default
+.BR http://127.0.0.1:8000 )
+and an MCP server
+.RB ( "story-engine mcp" ).
+Without a command,
+.B story-engine
+prints the list of commands.
+.SH COMMANDS
+.TP
+.B status
+Service, API and job status: whether the service is running, the running
+job and the queue.
+.TP
+.B start
+Start the service.
+.TP
+.BR stop " [" \-\-force ]
+Stop the service. Refuses while a job is running unless
+.BR \-\-force .
+.TP
+.BR restart " [" \-\-force ]
+Restart the service. Refuses while a job is running unless
+.BR \-\-force .
+.TP
+.BR log " [" \-n
+.IR lines ]
+.RB [ \-\-watch ]
+Show the operations log (requests, job stages and timings, model output).
+.B \-n
+sets how many lines (default 50);
+.BR \-\-watch " (or " \-f )
+keeps following new lines.
+.TP
+.BR models " [" \-\-list ]
+Manage and download model weights in a terminal UI;
+.B \-\-list
+prints their status instead.
+.TP
+.BR update " [" \-\-check "] [" \-\-force "] [" \-\-version
+.IR x.y.z ]
+Install the latest release from GitHub (or the given version) and restart the
+service.
+.B \-\-check
+only reports whether a new version exists;
+.B \-\-force
+updates even while a job is running.
+.TP
+.B version
+Print the installed version.
+.TP
+.B mcp
+Run the MCP server on stdio, for agent clients. Requests go to the running
+service.
+.TP
+.BR serve " [" \-\-host
+.IR host "] [" \-\-port
+.IR port "] [" \-\-log\-file
+.IR path ]
+Run the API in the foreground (used by launchd).
+.TP
+.BR setup " [" \-\-activate "] [" \-\-no\-integrate ]
+Create the Python environments.
+.B \-\-activate
+installs this version as the current one;
+.B \-\-no\-integrate
+skips installing the agent skills and registering the MCP server.
+.TP
+.B uninstall
+Remove the service, the CLI link, the manual page link and the agent
+integration. Code, environments and models stay in
+.IR ~/.story-engine .
+.SH OPERATIONS
+Each operation is an MCP tool and an HTTP endpoint. Images and videos are
+base64 or data URLs; the MCP tools also accept absolute file paths and save
+the result to
+.I output_path
+when given.
+.TP
+.B character
+.IR prompt ", " name "?, " reference "?, " seed ?
+\(em PNG multi-view character sheet (FLUX.2 Klein). With a reference, the
+character's identity is kept.
+.TP
+.B scene
+.IR prompt ", " reference "?, " characters "?, " width "?, " height "?, " seed ?
+\(em PNG scene composed from a reference and/or named character sheets
+.RI ( characters
+is a list of
+.RI { name ", " image }).
+Needs at least one image.
+.TP
+.B video
+.IR prompt " + " duration "? or " shots ", " reference "?, " end_reference "?, " characters "?, " speech "?, " music "?, " seed ?
+\(em MP4, 768x448, 24 fps, with sound (MiniMax-H3): action, effects, and the
+dialogue written in quotes in the prompt. 5\-60 s; over 15 s it is split into
+shots. About 2 minutes per second of video.
+.I speech
+re-voices the lines with designed voices (Drama 3);
+.I music
+adds a Bark score.
+.TP
+.B upscale
+.IR video ", " seed ?
+\(em the same video re-drawn at 1312x768 with its audio (SOLRICKS MiniMax-H3
+upscaler), for a video that is already approved. At most 60 s; about
+4 minutes per second of video.
+.TP
+.B voice
+.IR text ", " prompt ", " language "?, " seed ?
+\(em WAV speech in a voice designed from
+.I prompt
+(Qwen3-TTS VoiceDesign + Drama 3).
+.I text
+may carry cues such as [sighs].
+.TP
+.B sound
+.IR prompt ", " music "?, " duration "?, " preset "?, " seed ?
+\(em WAV from Suno Bark: instrumental music with
+.I music
+(looped to
+.IR duration ,
+1\-120 s) or a short sound effect such as [laughs].
+.SH HTTP API
+.TP
+.B GET /health
+Status, version, operations and jobs.
+.TP
+.BI "POST /" operation
+Waits and returns the file (for the quick operations).
+.TP
+.BI "POST /jobs/" operation
+Returns 202 with a
+.IR job_id ;
+use it for
+.B video
+and
+.BR upscale .
+.TP
+.BI "GET /jobs/" id
+Job status:
+.BR queued ", " running ", " done " or " failed ,
+with its current stage.
+.TP
+.BI "GET /jobs/" id /result
+The file once the job is done.
+.PP
+Errors are JSON
+.RB { \(dqerror\(dq: ...}:
+400 for an invalid request, 500 for a generation failure. Jobs run one at a
+time.
+.SH FILES
+.TP
+.I ~/.story-engine/
+Installation: releases, Python environments, models and logs.
+.TP
+.I ~/.story-engine/config.json
+Optional
+.RB { \(dqhost\(dq ", " \(dqport\(dq }
+of the API.
+.TP
+.I ~/.story-engine/logs/story-engine.log
+Operations log.
+.TP
+.I ~/.agents/skills/story-engine-*
+Agent skills, one per operation.
+.SH ENVIRONMENT
+.TP
+.B STORY_ENGINE_HOME
+Installation directory (default
+.IR ~/.story-engine ).
+.TP
+.B STORY_ENGINE_URL
+Service URL used by
+.BR "story-engine mcp" .
+.SH EXAMPLES
+.nf
+story-engine status
+story-engine log \-\-watch
+curl \-s localhost:8000/jobs/voice \-H 'Content-Type: application/json' \e
+  \-d '{"text": "Oi!", "prompt": "warm Brazilian woman"}'
+.fi
+.SH SEE ALSO
+.I docs/agent-api.md
+in the installation
+.RI ( ~/.story-engine/app/current/docs/ )
+for the full API contract, examples and limits.
