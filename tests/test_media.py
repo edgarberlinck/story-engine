@@ -2,6 +2,7 @@ import asyncio
 import base64
 import io
 import json
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -152,19 +153,39 @@ class OperationTests(unittest.TestCase):
         self.assertEqual(last.call_args.args[0].name, "shot0.mp4")
         self.assertEqual(len(concat.call_args.args[0]), 2)
 
-    def test_video_upscales_each_shot_before_joining(self):
-        def shot(prompt, output, **kwargs):
-            output.write_bytes(b"mp4")
+    def test_upscale_conforms_other_videos_and_passes_h3_videos_through(self):
+        from generators.common import ffmpeg
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+
+        def clip(name, size, rate):
+            path = Path(tmp.name) / name
+            subprocess.run([ffmpeg(), "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size={size}:rate={rate}",
+                            "-t", "1", "-pix_fmt", "yuv420p", str(path)], check=True)
+            return base64.b64encode(path.read_bytes()).decode()
+
+        def fake_upscale(source, output, **kwargs):
+            sources.append(av.video_info(source))
+            output.write_bytes(b"up")
             return output
 
-        with mock.patch("generators.video.animate", side_effect=shot), \
-             mock.patch("generators.video.upscale", side_effect=lambda clip, out, **kw: out) as upscale, \
-             mock.patch("generators.av.last_frame", side_effect=lambda video, out: out) as last, \
-             mock.patch("generators.av.concat", side_effect=fake_file("video.mp4", b"joined")) as concat:
-            media.generate_video({"prompt": "rain", "duration": 20, "upscale": True})
-        self.assertEqual([c.args[0].name for c in upscale.call_args_list], ["shot0.mp4", "shot1.mp4"])
-        self.assertEqual(last.call_args.args[0].name, "shot0.mp4")
-        self.assertEqual([p.name for p in concat.call_args.args[0]], ["shot0-upscaled.mp4", "shot1-upscaled.mp4"])
+        from generators import av
+        for size, rate, expected in (("640x360", 30, (768, 448, 24.0)), ("768x448", 24, (768, 448, 24.0)),
+                                     ("360x640", 24, (448, 768, 24.0))):
+            sources = []
+            with self.subTest(size=size), mock.patch("generators.video.upscale", side_effect=fake_upscale):
+                data, content_type = media.generate_upscale({"video": clip(f"{size}.mp4", size, rate)})
+            self.assertEqual((data, content_type), (b"up", "video/mp4"))
+            self.assertEqual(sources, [expected])
+
+    def test_upscale_rejects_bad_requests(self):
+        for payload in ({}, {"video": "not base64!"}, {"video": base64.b64encode(b"text").decode()}):
+            with self.subTest(payload=payload), self.assertRaises(media.InvalidRequest):
+                media.generate_upscale(payload)
+        with mock.patch("generators.av.video_info", return_value=(768, 448, 24.0)), \
+             mock.patch("generators.av.duration", return_value=61.0), self.assertRaises(media.InvalidRequest):
+            media.generate_upscale({"video": base64.b64encode(b"mp4").decode()})
 
     def test_video_rejects_bad_requests(self):
         bad = (
@@ -175,7 +196,6 @@ class OperationTests(unittest.TestCase):
             {"prompt": "x", "shots": [{"prompt": "a", "duration": 10}]},
             {"shots": [{"prompt": "a", "duration": 16}]},
             {"shots": [{"prompt": "a"}] * 5},
-            {"prompt": "x", "upscale": "yes"},
         )
         for payload in bad:
             with self.subTest(payload=payload), self.assertRaises(media.InvalidRequest):

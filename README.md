@@ -11,7 +11,8 @@ whoever asked**.
 |-------------|--------|--------|
 | `character` | PNG    | FLUX.2 Klein, from text and optionally a reference image |
 | `scene`     | PNG    | FLUX.2 Klein, conditioned on a scene reference and/or named character sheets |
-| `video`     | MP4    | MiniMax-H3 (MLX): picture and native sound (effects, ambience, dialogue), up to 60 s in shots; optional dubbed dialogue (Drama 3, aligned with Whisper small), music (Bark) and 1312x768 upscale (SOLRICKS MiniMax-H3 upscaler) |
+| `video`     | MP4    | MiniMax-H3 (MLX): picture and native sound (effects, ambience, dialogue), up to 60 s in shots; optional dubbed dialogue (Drama 3, aligned with Whisper small), and music (Bark) |
+| `upscale`   | MP4    | SOLRICKS MiniMax-H3 upscaler (ported to MLX): re-draws an approved video at 1312x768, keeping its audio |
 | `voice`     | WAV    | Qwen3-TTS VoiceDesign designs the voice, Fish Audio Drama 3 performs it (inline cues like `[sighs]`) |
 | `sound`     | WAV    | Suno Bark: music beds (vocals removed with demucs) and sound effects |
 

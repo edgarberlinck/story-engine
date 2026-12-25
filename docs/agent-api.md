@@ -3,10 +3,11 @@
 Stateless generation for other models: send a prompt plus references, get the
 file back. Nothing is stored; temporary files are deleted after each request.
 
-## Images in requests
+## Images and videos in requests
 
 Every image (`reference`, `characters[].image`) is base64 or a data URL
 (`data:image/png;base64,...`). The MCP server also accepts absolute file paths.
+The same applies to the `video` of `upscale`.
 
 `characters` is a list of up to 6 named character sheets:
 
@@ -24,7 +25,8 @@ Joana. ...").
 |-----------|--------|---------|
 | `character` | `prompt`, `name?`, `reference?`, `seed?` | PNG multi-view character sheet (FLUX.2 Klein). With a reference, the identity of the referenced character is kept. |
 | `scene` | `prompt`, `reference?`, `characters?`, `width?`, `height?` (256–2048, multiples of 16, default 1024), `seed?` | PNG composed by FLUX.2 Klein. Needs at least one image. |
-| `video` | `prompt` + `duration?` or `shots`, `reference?`, `end_reference?`, `characters?`, `speech?`, `music?`, `upscale?`, `seed?` | MP4, 768x448 (1312x768 with `upscale`), 24 fps, with sound. See below. |
+| `video` | `prompt` + `duration?` or `shots`, `reference?`, `end_reference?`, `characters?`, `speech?`, `music?`, `seed?` | MP4, 768x448, 24 fps, with sound. See below. |
+| `upscale` | `video` (MP4, base64; the MCP server also accepts an absolute path), `seed?` | The same video re-drawn at 1312x768, audio kept. See below. |
 | `voice` | `text` (inline cues like `[sighs]` allowed), `prompt` (voice description), `language?` (default English), `seed?` | WAV: Qwen3-TTS VoiceDesign designs the voice, Fish Audio Drama 3 performs it (Qwen3-TTS alone if Drama 3 is not installed) |
 | `sound` | `prompt`, `music?` (default false), `duration?` (music only, 1–120 s), `preset?` (effects only, e.g. `v2/en_speaker_6`), `seed?` | WAV from Suno Bark. With `music`, instrumental music (vocals removed with demucs), looped to `duration`. Otherwise a short sound or non-verbal effect (`[laughs]`, `[sighs]`, `[gasps]`, short exclamations), up to ~13 s. |
 
@@ -53,16 +55,25 @@ ambience, and speech for dialogue written in quotes in the prompt, in any langua
 4. **Music** (optional): a description of a music bed ("playful jazzy office
    comedy music"). Bark composes it, demucs removes its vocals, it is looped to
    the video length and ducked under the dialogue.
-5. **Upscale** (optional, `"upscale": true`): each shot is re-drawn at
-   1312x768 before the shots are joined (SOLRICKS MiniMax-H3 upscaler: a 3D
-   latent upscaler, then 3 H3 steps with its refiner LoRA, keeping the shot's
-   audio). Sharper lines and details; adds about 4 min per second of video.
 
 Length and quality: one H3 shot lasts at most 15 s; a request at most 60 s. Longer
 videos are made by chaining requests (pass the last frame of one as the
 `reference` of the next) and joining them. Consistency drifts with every shot
 continued from a last frame, so for long pieces compose a fresh first frame per
 shot with `characters`.
+
+### Upscale
+
+A separate step for a video that is already approved (no point upscaling a
+take that will be regenerated). `upscale` re-draws the video at 1312x768 with
+the SOLRICKS MiniMax-H3 upscaler, ported to MLX: the H3 VAE encodes the video,
+a 3D latent upscaler enlarges it, and H3 re-draws it in 3 steps with the
+upscaler's refiner LoRA, keeping the video's audio. Lines and details come out
+sharper than a plain resize. Input: an MP4 of at most 60 s, meant for a
+768x448, 24 fps `video` result; other videos are scaled, center-cropped and
+resampled to 768x448 (448x768 if portrait) at 24 fps first. Stretches longer
+than 10 s are re-drawn in 10 s chunks with a 1 s cross-fade. About 4 minutes
+per second of video (a 10 s clip takes about 40 min); always use the jobs API.
 
 ## Jobs
 
@@ -82,7 +93,7 @@ changed in `~/.story-engine/config.json`). From a checkout: `make serve`.
 | Request | Response |
 |---------|----------|
 | `GET /health` | `{"status": "ok", "version", "operations": [...], "jobs": {"running": job or null, "queued": n}}` |
-| `POST /<operation>` | Waits and returns the file with its `Content-Type` (fine for `voice`, `scene`, `character`) |
+| `POST /<operation>` | Waits and returns the file with its `Content-Type` (fine for `voice`, `scene`, `character`; use jobs for `video` and `upscale`) |
 | `POST /jobs/<operation>` | `202` with the job and a `Location: /jobs/<id>` header |
 | `GET /jobs/<id>` | Job status |
 | `GET /jobs/<id>/result` | The file; `409` while running; `400`/`500` with the error if it failed |

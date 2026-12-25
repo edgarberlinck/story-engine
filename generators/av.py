@@ -32,6 +32,24 @@ def duration(path: Path) -> float:
     return float(json.loads(_probe("-show_entries", "format=duration", "-of", "json", path))["format"]["duration"])
 
 
+def video_info(path: Path) -> tuple[int, int, float]:
+    """``(width, height, fps)`` of the first video stream."""
+    stream = json.loads(_probe(
+        "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate", "-of", "json", path,
+    ))["streams"][0]
+    numerator, _, denominator = stream["avg_frame_rate"].partition("/")
+    return int(stream["width"]), int(stream["height"]), float(numerator) / float(denominator or 1)
+
+
+def conform(video: Path, output: Path, width: int, height: int, fps: int) -> Path:
+    """Scale and center-crop ``video`` to ``width``x``height`` at ``fps``, keeping its audio."""
+    _run(
+        "-i", video, "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop={width}:{height},fps={fps},setsar=1", *VIDEO_CODEC, *AUDIO_CODEC, output,
+    )
+    return output
+
+
 def has_audio(path: Path) -> bool:
     return bool(_probe("-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path).strip())
 

@@ -58,14 +58,14 @@ class Job:
 def describe(payload: dict) -> str:
     """One log line about a request, without image data."""
     parts = []
-    for key in ("name", "prompt", "text", "music", "upscale", "duration", "preset", "language", "seed"):
+    for key in ("name", "prompt", "text", "music", "duration", "preset", "language", "seed"):
         value = payload.get(key)
         if value is not None:
             text = str(value)
             parts.append(f"{key}={text[:80] + '…' if len(text) > 80 else text!r}")
-    for key in ("reference", "end_reference"):
+    for key in ("reference", "end_reference", "video"):
         if payload.get(key) is not None:
-            parts.append(f"{key}=<image>")
+            parts.append(f"{key}=<{'video' if key == 'video' else 'image'}>")
     shots = payload.get("shots")
     if isinstance(shots, list):
         parts.append(f"shots={len(shots)}")
