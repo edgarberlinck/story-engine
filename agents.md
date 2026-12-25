@@ -13,11 +13,11 @@ returns the generated file. There are no projects, database or saved state.
 - `api/mcp_server.py`: MCP tools with the same contract (also accepts absolute
   file paths and `output_path`; long calls return a job id polled with the `job` tool).
   Launched by `scripts/run_agent_mcp.py`, which keeps stdout clean for the protocol.
-- `.agents/skills/`: skills for agents (character, scene, video, voice, sound);
+- `.agents/skills/`: skills for agents (character, scene, video, upscale, voice, sound);
   `scripts/integrate.py` (`make integrate`) installs them and registers the MCP server.
 - `generators/`: model backends. `image.py` (FLUX.2 Klein), `video.py`
-  (MiniMax-H3 via `.venv-minimax` and `vendor/minimax-h3-mac`; `upscale` runs
-  `scripts/upscale_minimax.py`, an MLX port of the SOLRICKS upscaler), `audio.py`
+  (MiniMax-H3 via `.venv-minimax` and `vendor/minimax-h3-mac`; `upscale()` runs
+  `scripts/upscale_minimax.py`, an MLX port of the SOLRICKS upscaler, for the `upscale` operation), `audio.py`
   (Qwen3-TTS VoiceDesign designs voices, Fish Audio Drama 3 via `.venv-drama`
   performs them), `sound.py` (Suno Bark music/effects, demucs separation),
   `dub.py` (replaces H3 speech with designed lines, aligned with Whisper small), `av.py` (ffmpeg).

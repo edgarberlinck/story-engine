@@ -14,6 +14,7 @@ from generators.common import DATA_DIR, ROOT, ffmpeg, isolated_python, local_mod
 
 WIDTH = 768
 HEIGHT = 448
+FPS = 24
 MIN_SECONDS = 5
 MAX_SECONDS = 15
 STEPS = 9
@@ -94,8 +95,16 @@ def animate(
     return output
 
 
+def upscale_source(width: int, height: int) -> tuple[int, int]:
+    """The H3 canvas a video is conformed to before upscaling (portrait stays portrait)."""
+    return (HEIGHT, WIDTH) if height > width else (WIDTH, HEIGHT)
+
+
 def upscale(clip: Path, output: Path, *, seed: int = 42) -> Path:
-    """Re-draw a MiniMax-H3 clip at 1312x768 (SOLRICKS upscaler), keeping its audio."""
+    """Re-draw a MiniMax-H3 clip at 1312x768 (SOLRICKS upscaler), keeping its audio.
+
+    ``clip`` must be 24 fps on H3's canvas (see ``upscale_source``).
+    """
     python = isolated_python(".venv-minimax", "setup-minimax-env")
     runtime = DATA_DIR / "vendor" / "minimax-h3-mac"
     command = [

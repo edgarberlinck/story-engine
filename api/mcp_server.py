@@ -116,7 +116,7 @@ def _inline_image(value):
 
 def _inline_files(payload: dict) -> dict:
     payload = dict(payload)
-    for key in ("reference", "end_reference"):
+    for key in ("reference", "end_reference", "video"):
         if key in payload:
             payload[key] = _inline_image(payload[key])
     if isinstance(payload.get("characters"), list):
@@ -232,7 +232,6 @@ async def video(
     characters: list[Character] | None = None,
     speech: list[Speech] | None = None,
     music: str | None = None,
-    upscale: bool = False,
     seed: int | None = None,
     output_path: OutputPath = None,
     wait_seconds: WaitSeconds = DEFAULT_WAIT_SECONDS,
@@ -245,18 +244,35 @@ async def video(
     is the first frame; with ``characters`` the first frame is composed from
     their sheets (and the reference). ``end_reference`` is the last frame.
     ``speech`` re-voices the dialogue, in order, with designed voices (Drama 3);
-    ``music`` describes background music (Bark). ``upscale`` re-draws the
-    video at 1312x768 (about 4 more minutes per second). Takes about 2 minutes
-    per second of video: expect a job id and poll job(job_id).
+    ``music`` describes background music (Bark). Takes about 2 minutes per
+    second of video: expect a job id and poll job(job_id). Once the video is
+    approved, upscale(video) can re-draw it at 1312x768.
     """
     payload = {
         "prompt": prompt, "duration": duration, "reference": reference,
-        "end_reference": end_reference, "music": music, "upscale": upscale,
-        "seed": seed, "shots": [s.model_dump() for s in shots] if shots else None,
+        "end_reference": end_reference, "music": music, "seed": seed,
+        "shots": [s.model_dump() for s in shots] if shots else None,
         "characters": [c.model_dump() for c in characters] if characters else None,
         "speech": [line.model_dump() for line in speech] if speech else None,
     }
     return await _submit("video", payload, output_path, wait_seconds)
+
+
+@mcp.tool()
+async def upscale(
+    video: str,
+    seed: int = 42,
+    output_path: OutputPath = None,
+    wait_seconds: WaitSeconds = DEFAULT_WAIT_SECONDS,
+) -> dict:
+    """Re-draw a finished video at 1312x768 with sharper detail, keeping its audio.
+
+    ``video`` is an absolute path to an MP4 (or base64), at most 60 s: meant for
+    an approved 768x448 MiniMax-H3 video from video(); others are cropped to
+    that canvas first. Slow (about 4 minutes per second of video, so a 10 s
+    clip takes about 40 min): expect a job id and poll job(job_id).
+    """
+    return await _submit("upscale", {"video": video, "seed": seed}, output_path, wait_seconds)
 
 
 @mcp.tool()

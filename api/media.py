@@ -11,6 +11,7 @@ import base64
 import binascii
 import io
 import os
+import subprocess
 import tempfile
 import threading
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ MAX_CHARACTERS = 6
 MAX_SHOTS = 4
 MAX_LINES = 8
 MAX_MUSIC_SECONDS = 120
+MAX_UPSCALE_SECONDS = 60
 MAX_IMAGE_PIXELS = 4096 * 4096
 SHEET_LAYOUT = (
     "Show the same character in consistent full-body front, side and back "
@@ -83,9 +85,9 @@ def optional_int(payload: dict, key: str, default: int, low: int, high: int) -> 
     return value
 
 
-def _image_bytes(value, field: str, allow_paths: bool) -> bytes:
+def _image_bytes(value, field: str, allow_paths: bool, kind: str = "image") -> bytes:
     if not isinstance(value, str) or not value.strip():
-        raise InvalidRequest(f"{field} must be a base64 image")
+        raise InvalidRequest(f"{field} must be a base64 {kind}")
     value = value.strip()
     if allow_paths and os.path.isabs(value) and os.path.isfile(value):
         return Path(value).read_bytes()
@@ -277,12 +279,8 @@ def generate_video(payload: dict, allow_paths: bool = False):
     Longer videos are generated as shots, each continuing from the last frame
     of the previous one. ``speech`` lines replace the model's own voices with
     designed ones (Drama 3), and ``music`` adds a Bark score underneath.
-    ``upscale`` re-draws each shot at 1312x768 (SOLRICKS MiniMax-H3 upscaler).
     """
     shots = _shots(payload)
-    upscale = payload.get("upscale", False)
-    if not isinstance(upscale, bool):
-        raise InvalidRequest("upscale must be a boolean")
     lines = _speech_lines(payload)
     music_prompt = optional_text(payload, "music")
     seed = optional_int(payload, "seed", 42, 0, 2**32 - 1)
@@ -317,13 +315,6 @@ def generate_video(payload: dict, allow_paths: bool = False):
                 prompt, workdir / f"shot{index}.mp4", seconds=seconds, first=first,
                 last=last if index == len(shots) - 1 else None, seed=seed + index,
             ))
-        if upscale:
-            for index, (clip, (_, seconds)) in enumerate(zip(list(clips), shots)):
-                _stage(
-                    f"upscaling shot {index + 1}/{len(shots)} to {video.UPSCALED_WIDTH}x{video.UPSCALED_HEIGHT} "
-                    f"(MiniMax-H3 upscaler, about {video.estimate_upscale_minutes(seconds)} min)"
-                )
-                clips[index] = video.upscale(clip, workdir / f"shot{index}-upscaled.mp4", seed=seed + index)
         result = av.concat(clips, workdir / "video.mp4")
 
         if lines:
@@ -404,10 +395,44 @@ def generate_sound(payload: dict, allow_paths: bool = False):
         return output.read_bytes(), "audio/wav"
 
 
+def generate_upscale(payload: dict, allow_paths: bool = False):
+    """Re-draw a video at 1312x768 (SOLRICKS MiniMax-H3 upscaler), keeping its audio.
+
+    Meant for a finished MiniMax-H3 video (768x448, 24 fps). Other videos are
+    first scaled, center-cropped and resampled to that canvas (448x768 when
+    portrait). At most MAX_UPSCALE_SECONDS long.
+    """
+    data = _image_bytes(payload.get("video"), "video", allow_paths, kind="video")
+    seed = optional_int(payload, "seed", 42, 0, 2**32 - 1)
+    from generators import av, video
+
+    with _workdir() as tmp:
+        workdir = Path(tmp)
+        source = workdir / "input.mp4"
+        source.write_bytes(data)
+        try:
+            width, height, fps = av.video_info(source)
+            seconds = av.duration(source)
+        except (subprocess.CalledProcessError, KeyError, IndexError, ValueError, ZeroDivisionError) as exc:
+            raise InvalidRequest("video must contain a valid video") from exc
+        if seconds > MAX_UPSCALE_SECONDS:
+            raise InvalidRequest(f"video must be at most {MAX_UPSCALE_SECONDS} s long")
+        canvas = video.upscale_source(width, height)
+        if (width, height) != canvas or abs(fps - video.FPS) > 0.01:
+            _stage(f"conforming the video to {canvas[0]}x{canvas[1]}, {video.FPS} fps")
+            source = av.conform(source, workdir / "conformed.mp4", *canvas, video.FPS)
+        _stage(
+            f"upscaling {seconds:.0f} s to {video.UPSCALED_WIDTH}x{video.UPSCALED_HEIGHT} "
+            f"(MiniMax-H3 upscaler, about {video.estimate_upscale_minutes(seconds)} min)"
+        )
+        return video.upscale(source, workdir / "upscaled.mp4", seed=seed).read_bytes(), "video/mp4"
+
+
 OPERATIONS = {
     "character": generate_character,
     "scene": generate_scene,
     "video": generate_video,
+    "upscale": generate_upscale,
     "voice": generate_voice,
     "sound": generate_sound,
 }
