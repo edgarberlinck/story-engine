@@ -1,3 +1,5 @@
+import contextlib
+import io
 import os
 import tempfile
 import unittest
@@ -34,6 +36,21 @@ class CliTests(unittest.TestCase):
             with mock.patch.multiple(cli, APP_DIR=app, CURRENT=app / "current"):
                 cli.prune_versions(keep=2)
             self.assertEqual(sorted(p.name for p in app.iterdir()), ["1.0.0", "1.0.2", "1.0.3", "current"])
+
+    def test_no_command_prints_help(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli.main([])
+        self.assertIn("usage: story-engine", out.getvalue())
+        self.assertIn("man story-engine", out.getvalue())
+
+    def test_manual_documents_every_command_and_operation(self):
+        from api.media import OPERATIONS
+
+        manual = (cli.ROOT / "docs" / "story-engine.1").read_text()
+        commands = cli.build_parser()._subparsers._group_actions[0].choices
+        for name in [*commands, *OPERATIONS]:
+            self.assertRegex(manual, rf"\n\.B(R)? {name}\b", name)
 
 
 class IntegrateTests(unittest.TestCase):

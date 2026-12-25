@@ -38,13 +38,14 @@ The installer downloads the source of the latest release, creates the Python
 environments and compiles the model manager on your machine. Then it starts
 the service and registers it to start at every login. It also installs the
 agent skills and registers the MCP server in Copilot CLI and Codex.
-Everything lives in `~/.story-engine`, and the CLI is linked as
-`~/.local/bin/story-engine`.
+Everything lives in `~/.story-engine`, the CLI is linked as
+`~/.local/bin/story-engine` and its manual as `~/.local/share/man/man1/story-engine.1`.
 
 | Command | Does |
 |---------|------|
+| `story-engine` | List the commands; `man story-engine` has the full manual (commands, operations, API) |
 | `story-engine status` | Service state, API health, running job and its stage, queue |
-| `story-engine start` / `stop` / `restart` | Control the service; `stop`/`restart` wait for no running job unless `--force` |
+| `story-engine start` / `stop` / `restart` | Control the service; `stop`/`restart` refuse while a job runs unless `--force` |
 | `story-engine log [-n N] [--watch]` | Operations log: requests, job stages and timings, model output |
 | `story-engine models [--list]` | Manage and download model weights (TUI) |
 | `story-engine update [--check]` | Install the newest release from GitHub |

@@ -39,6 +39,8 @@ APP_DIR = HOME / "app"
 CURRENT = APP_DIR / "current"
 BIN = HOME / "bin" / "story-engine"
 USER_BIN = Path.home() / ".local" / "bin" / "story-engine"
+# man finds pages in ../share/man of each PATH directory, so this follows ~/.local/bin.
+USER_MAN = Path.home() / ".local" / "share" / "man" / "man1" / "story-engine.1"
 LOG_DIR = HOME / "logs"
 LOG_FILE = LOG_DIR / "story-engine.log"
 PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
@@ -489,6 +491,10 @@ def _write_wrapper() -> None:
         USER_BIN.symlink_to(BIN)
     else:
         print(f"warning: {USER_BIN} exists and is not a link; not replacing it")
+    if USER_MAN.is_symlink() or not USER_MAN.exists():
+        USER_MAN.parent.mkdir(parents=True, exist_ok=True)
+        USER_MAN.unlink(missing_ok=True)
+        USER_MAN.symlink_to(CURRENT / "docs" / "story-engine.1")
     path_dirs = os.environ.get("PATH", "").split(os.pathsep)
     if str(USER_BIN.parent) not in path_dirs:
         print(
@@ -559,8 +565,9 @@ def cmd_uninstall(args) -> None:
     stop_service()
     PLIST.unlink(missing_ok=True)
     integrate.uninstall()
-    if USER_BIN.is_symlink():
-        USER_BIN.unlink()
+    for link in (USER_BIN, USER_MAN):
+        if link.is_symlink():
+            link.unlink()
     print(f"Service removed. Code, environments and models remain in {HOME}; delete it to free space.")
 
 
@@ -572,10 +579,12 @@ def cmd_version(args) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="story-engine", description="Local media generation service for agents."
+        prog="story-engine", description="Local media generation service for agents.",
+        epilog="Operations (MCP tools and HTTP endpoints): character, scene, video, upscale, voice, sound. "
+               "Full manual: man story-engine.",
     )
     parser.add_argument("--version", action="version", version=version())
-    sub = parser.add_subparsers(dest="command", required=True, metavar="command")
+    sub = parser.add_subparsers(dest="command", metavar="command")
 
     sub.add_parser("status", help="Service, API and job status").set_defaults(func=cmd_status)
     sub.add_parser("start", help="Start the service").set_defaults(func=cmd_start)
@@ -623,6 +632,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> None:
     parser = build_parser()
     args, extra = parser.parse_known_args(argv)
+    if args.command is None:
+        parser.print_help()
+        return
     if extra and args.func is not cmd_models:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     args.extra = extra
